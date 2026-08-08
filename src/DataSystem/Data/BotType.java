@@ -13,5 +13,13 @@ public enum BotType {
     /**
      * BotLogicClaude (NegaMax + Zobrist TT + strategic evaluator, depth 5, 800 ms).
      */
-    CLAUDE
+    CLAUDE,
+    /**
+     * BotLogicGemini2 (MCTS + UCT + Heuristic Rollouts, completely new method).
+     */
+    GEMINI2,
+    /**
+     * BotLogicGemini3 (Lazy SMP + PVS + Multi-threading, ultimate method).
+     */
+    GEMINI3
 }

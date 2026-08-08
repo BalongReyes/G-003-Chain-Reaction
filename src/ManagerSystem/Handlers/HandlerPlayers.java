@@ -5,6 +5,7 @@ import DataSystem.Data.Player;
 import DataSystem.State.StatePlayer;
 import MainSystem.Main.Main;
 import ManagerSystem.Handlers.HandlerObject.HandlerCell;
+import ManagerSystem.Handlers.HandlerBotLogic.*;
 import java.awt.Color;
 import java.util.Stack;
 
@@ -82,6 +83,12 @@ public class HandlerPlayers{
                                 case CLAUDE:
                                     bestCell = BotLogicClaude.calculateBestMove(botPlayer, main);
                                     break;
+                                case GEMINI2:
+                                    bestCell = BotLogicGemini2.calculateBestMove(botPlayer, main);
+                                    break;
+                                case GEMINI3:
+                                    bestCell = BotLogicGemini3.calculateBestMove(botPlayer, main);
+                                    break;
                                 case GEMINI:
                                 default:
                                     bestCell = BotLogicGemini.calculateBestMove(botPlayer, main);
@@ -109,11 +116,15 @@ public class HandlerPlayers{
                 isBotCalculating = false;
                 botFinishedCalculating = false;
                 if(botMoveResult != null){
-                    // Keep both classes' indicators in sync for the rendering system
+                    // Keep all classes' indicators in sync for the rendering system
                     BotLogicGemini.lastBotMove        = botMoveResult;
                     BotLogicGemini.lastBotPlayer      = currentPlayer;
-                    BotLogicClaude.lastBotMove   = botMoveResult;
-                    BotLogicClaude.lastBotPlayer = currentPlayer;
+                    BotLogicGemini2.lastBotMove       = botMoveResult;
+                    BotLogicGemini2.lastBotPlayer     = currentPlayer;
+                    BotLogicGemini3.lastBotMove       = botMoveResult;
+                    BotLogicGemini3.lastBotPlayer     = currentPlayer;
+                    BotLogicClaude.lastBotMove        = botMoveResult;
+                    BotLogicClaude.lastBotPlayer      = currentPlayer;
                     botMoveResult.clickLeftConfirmed();
                 }else{
                     nextPlayerForced();

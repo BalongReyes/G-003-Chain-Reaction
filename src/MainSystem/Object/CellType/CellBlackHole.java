@@ -22,14 +22,29 @@ public class CellBlackHole extends Cell {
         if (isCellSpace())
             return;
 
-        g.setColor(new Color(25, 25, 30));
-        int coreSize = 34;
-        int offset = (40 - coreSize) / 2;
-        g.fillOval(getX(offset), getY(offset), coreSize, coreSize);
+        // Outer gravitational glow rings
+        g.setColor(new Color(50, 20, 80, 25));
+        g.fillOval(getX(), getY(), 40, 40);
 
-        g.setColor(new Color(10, 10, 15));
-        coreSize = 20;
-        offset = (40 - coreSize) / 2;
-        g.fillOval(getX(offset), getY(offset), coreSize, coreSize);
+        g.setColor(new Color(40, 15, 70, 45));
+        g.fillOval(getX(4), getY(4), 32, 32);
+
+        g.setColor(new Color(30, 10, 55, 70));
+        g.fillOval(getX(7), getY(7), 26, 26);
+
+        g.setColor(new Color(20, 5, 40, 100));
+        g.fillOval(getX(10), getY(10), 20, 20);
+
+        // Dark core
+        g.setColor(new Color(5, 5, 10));
+        g.fillOval(getX(13), getY(13), 14, 14);
+
+        // Accretion ring outlines
+        g.setColor(new Color(80, 40, 130, 35));
+        g.drawOval(getX(4), getY(4), 32, 32);
+        g.setColor(new Color(60, 30, 110, 55));
+        g.drawOval(getX(7), getY(7), 26, 26);
+        g.setColor(new Color(40, 20, 90, 80));
+        g.drawOval(getX(10), getY(10), 20, 20);
     }
 }

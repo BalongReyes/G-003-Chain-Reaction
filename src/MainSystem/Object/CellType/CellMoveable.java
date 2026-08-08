@@ -11,6 +11,7 @@ import ManagerSystem.CustomGraphics;
 import ManagerSystem.Handlers.HandlerObject.HandlerCell;
 import ManagerSystem.Handlers.HandlerPlayers;
 import Settings.SettingsCell;
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Image;
@@ -267,6 +268,23 @@ public class CellMoveable extends Cell{
             }
         }
         
+        // Rail/track lines along movement axis
+        Color savedColor = g.getColor();
+        g.setColor(new Color(100, 100, 100, 60));
+        g.setStroke(new BasicStroke(1.0F, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL, 0, new float[]{3, 4}, 0));
+        switch(moveable){
+            case 1 -> { // Vertical rails
+                g.drawLine(getX(8), getY(2), getX(8), getYH(-2));
+                g.drawLine(getXW(-8), getY(2), getXW(-8), getYH(-2));
+            }
+            case 2 -> { // Horizontal rails
+                g.drawLine(getX(2), getY(8), getXW(-2), getY(8));
+                g.drawLine(getX(2), getYH(-8), getXW(-2), getYH(-8));
+            }
+        }
+        g.setStroke(new BasicStroke(1.0F));
+        g.setColor(savedColor);
+
         switch(moveable){
             case 1 -> {
                 drawImage(g, CustomGraphics.OverlayColor(g, overlayColor, ImageMoveV), SettingsCell.getCellIconAlpha(focused));

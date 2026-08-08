@@ -45,33 +45,40 @@ public class CellNoEntry extends Cell{
 // ...........................................................................................................
     
     public void drawNoEntryDesign(Graphics2D g){
-        g.setStroke(new BasicStroke(2.0F));
         if(this.focused){
             g.setColor(Color.red);
         }else{
             g.setColor(Color.gray);
         }
         switch(noEntry){
-
             case U -> {
-                g.drawLine(getX(12), getY(12), getXW(-12), getY(12));
-                g.drawLine(getX(12), getY(12), getX(12), getY(14));
-                g.drawLine(getXW(-12), getY(12), getXW(-12), getY(14));
+                // Thick gate bar with posts
+                g.setStroke(new BasicStroke(3.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(getX(10), getY(10), getXW(-10), getY(10));
+                g.setStroke(new BasicStroke(2.0F));
+                g.drawLine(getX(10), getY(6), getX(10), getY(14));
+                g.drawLine(getXW(-10), getY(6), getXW(-10), getY(14));
             }
             case D -> {
-                g.drawLine(getX(12), getYH(-12), getXW(-12), getYH(-12));
-                g.drawLine(getX(12), getYH(-12), getX(12), getYH(-14));
-                g.drawLine(getXW(-12), getYH(-12), getXW(-12), getYH(-14));
+                g.setStroke(new BasicStroke(3.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(getX(10), getYH(-10), getXW(-10), getYH(-10));
+                g.setStroke(new BasicStroke(2.0F));
+                g.drawLine(getX(10), getYH(-6), getX(10), getYH(-14));
+                g.drawLine(getXW(-10), getYH(-6), getXW(-10), getYH(-14));
             }
             case L -> {
-                g.drawLine(getX(12), getY(12), getX(12), getYH(-12));
-                g.drawLine(getX(12), getYH(-12), getX(14), getYH(-12));
-                g.drawLine(getX(12), getY(12), getX(14), getY(12));
+                g.setStroke(new BasicStroke(3.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(getX(10), getY(10), getX(10), getYH(-10));
+                g.setStroke(new BasicStroke(2.0F));
+                g.drawLine(getX(6), getY(10), getX(14), getY(10));
+                g.drawLine(getX(6), getYH(-10), getX(14), getYH(-10));
             }
             case R -> {
-                g.drawLine(getXW(-12), getY(12), getXW(-12), getYH(-12));
-                g.drawLine(getXW(-12), getY(12), getXW(-14), getY(12));
-                g.drawLine(getXW(-12), getYH(-12), getXW(-14), getYH(-12));
+                g.setStroke(new BasicStroke(3.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(getXW(-10), getY(10), getXW(-10), getYH(-10));
+                g.setStroke(new BasicStroke(2.0F));
+                g.drawLine(getXW(-6), getY(10), getXW(-14), getY(10));
+                g.drawLine(getXW(-6), getYH(-10), getXW(-14), getYH(-10));
             }
         }
         g.setStroke(new BasicStroke(1.0F));

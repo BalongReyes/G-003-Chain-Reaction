@@ -38,24 +38,30 @@ public class CellSidePortal extends Cell{
     }
     
     private void drawSidePortal(Graphics2D g){
+        int bx = this.getX();
+        int by = this.getY();
         for(IDDirection d : IDDirection.values()){
             if(!this.highlightSidePortal[d.index]) continue;
             switch(d){
                 case U -> {
-                    this.gFillRect(g, 14, 6, -36, -36);
-                    this.gFillRect(g, 22, 6, -36, -36);
+                    // Two upward chevrons (▴▴)
+                    g.fillPolygon(new int[]{bx + 20, bx + 14, bx + 26}, new int[]{by + 4, by + 10, by + 10}, 3);
+                    g.fillPolygon(new int[]{bx + 20, bx + 15, bx + 25}, new int[]{by + 0, by + 5, by + 5}, 3);
                 }
                 case D -> {
-                    this.gFillRect(g, 14, 30, -36, -36);
-                    this.gFillRect(g, 22, 30, -36, -36);
+                    // Two downward chevrons (▾▾)
+                    g.fillPolygon(new int[]{bx + 20, bx + 14, bx + 26}, new int[]{by + 36, by + 30, by + 30}, 3);
+                    g.fillPolygon(new int[]{bx + 20, bx + 15, bx + 25}, new int[]{by + 40, by + 35, by + 35}, 3);
                 }
                 case L -> {
-                    this.gFillRect(g, 6, 14, -36, -36);
-                    this.gFillRect(g, 6, 22, -36, -36);
+                    // Two leftward chevrons (◂◂)
+                    g.fillPolygon(new int[]{bx + 4, bx + 10, bx + 10}, new int[]{by + 20, by + 14, by + 26}, 3);
+                    g.fillPolygon(new int[]{bx + 0, bx + 5, bx + 5}, new int[]{by + 20, by + 15, by + 25}, 3);
                 }
                 case R -> {
-                    this.gFillRect(g, 30, 14, -36, -36);
-                    this.gFillRect(g, 30, 22, -36, -36);
+                    // Two rightward chevrons (▸▸)
+                    g.fillPolygon(new int[]{bx + 36, bx + 30, bx + 30}, new int[]{by + 20, by + 14, by + 26}, 3);
+                    g.fillPolygon(new int[]{bx + 40, bx + 35, bx + 35}, new int[]{by + 20, by + 15, by + 25}, 3);
                 }
                 case UL, UR, DL, DR -> {}
             }

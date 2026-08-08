@@ -30,7 +30,10 @@ public class CellSpecial extends Cell{
     private void drawDesign(Graphics2D g){
         g.setColor(Color.gray);
         g.setStroke(new BasicStroke(2.0F));
-        this.gDrawRect(g, 12, 12, -24, -24);
+        // Diamond shape (rotated square)
+        int cx = this.getX() + 20;
+        int cy = this.getY() + 20;
+        g.drawPolygon(new int[]{cx, cx + 8, cx, cx - 8}, new int[]{cy - 8, cy, cy + 8, cy}, 4);
         g.setStroke(new BasicStroke(1.0F));
     }
     

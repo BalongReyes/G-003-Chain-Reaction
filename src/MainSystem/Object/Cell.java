@@ -18,7 +18,7 @@ import ManagerSystem.Handlers.HandlerObject.HandlerCell;
 import ManagerSystem.Handlers.HandlerPlayers;
 import ManagerSystem.Handlers.HandlerSystem.HandlerClick;
 import ManagerSystem.Handlers.HandlerSystem.HandlerTick;
-import ManagerSystem.Handlers.BotLogicGemini;
+import ManagerSystem.Handlers.HandlerBotLogic.BotLogicGemini;
 import ManagerSystem.Manager.ManagerCell.ManagerAtoms;
 import ManagerSystem.Manager.ManagerCell.ManagerSideCell;
 import Settings.SettingsCell;
@@ -721,8 +721,8 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
             
             if (draw) {
                 g.setColor(Color.white);
-            } else if (ManagerSystem.Handlers.BotLogicGemini.lastBotMove != null && ManagerSystem.Handlers.BotLogicGemini.lastBotMove.rx == this.rx && !main.isSimulating() && ManagerSystem.Handlers.BotLogicGemini.lastBotPlayer != null) {
-                g.setColor(ManagerSystem.Handlers.BotLogicGemini.lastBotPlayer.color);
+            } else if (BotLogicGemini.lastBotMove != null && BotLogicGemini.lastBotMove.rx == this.rx && !main.isSimulating() && BotLogicGemini.lastBotPlayer != null) {
+                g.setColor(BotLogicGemini.lastBotPlayer.color);
             } else {
                 g.setColor(this.coordinateDefaultColor);
             }
@@ -738,8 +738,8 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
             
             if (draw) {
                 g.setColor(Color.white);
-            } else if (ManagerSystem.Handlers.BotLogicGemini.lastBotMove != null && ManagerSystem.Handlers.BotLogicGemini.lastBotMove.ry == this.ry && !main.isSimulating() && ManagerSystem.Handlers.BotLogicGemini.lastBotPlayer != null) {
-                g.setColor(ManagerSystem.Handlers.BotLogicGemini.lastBotPlayer.color);
+            } else if (BotLogicGemini.lastBotMove != null && BotLogicGemini.lastBotMove.ry == this.ry && !main.isSimulating() && BotLogicGemini.lastBotPlayer != null) {
+                g.setColor(BotLogicGemini.lastBotPlayer.color);
             } else {
                 g.setColor(this.coordinateDefaultColor);
             }

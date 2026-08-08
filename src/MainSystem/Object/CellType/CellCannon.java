@@ -102,10 +102,17 @@ public class CellCannon extends Cell{
         }else{
             g.setColor(Color.gray);
         }
-        this.gFillRect(g, 13, 4, -25, -38);
-        this.gFillRect(g, 13, 34, -25, -38);
-        this.gFillRect(g, 4, 13, -38, -25);
-        this.gFillRect(g, 34, 13, -38, -25);
+        // Crosshair arrow markers at cardinal edges
+        int bx = this.getX() + 20;
+        int by = this.getY() + 20;
+        // Up
+        g.fillPolygon(new int[]{bx, bx - 4, bx + 4}, new int[]{by - 17, by - 13, by - 13}, 3);
+        // Down
+        g.fillPolygon(new int[]{bx, bx - 4, bx + 4}, new int[]{by + 17, by + 13, by + 13}, 3);
+        // Left
+        g.fillPolygon(new int[]{bx - 17, bx - 13, bx - 13}, new int[]{by, by - 4, by + 4}, 3);
+        // Right
+        g.fillPolygon(new int[]{bx + 17, bx + 13, bx + 13}, new int[]{by, by - 4, by + 4}, 3);
     }
     
 // Layer 3 ---------------------------------------------------------------------------------------------------

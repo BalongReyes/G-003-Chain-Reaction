@@ -185,8 +185,18 @@ public class CellShield extends Cell{
             }
             
             if(main.isCellHideHint()) g.setColor(Color.gray);
+            Color shieldGlowColor = g.getColor();
+            // Outer glow layer
+            g.setColor(new Color(shieldGlowColor.getRed(), shieldGlowColor.getGreen(), shieldGlowColor.getBlue(), 30));
+            g.setStroke(new BasicStroke(1.0F));
+            this.gDrawRect(g, 3, 3, -6, -6);
+            // Mid glow layer
+            g.setColor(new Color(shieldGlowColor.getRed(), shieldGlowColor.getGreen(), shieldGlowColor.getBlue(), 80));
+            this.gDrawRect(g, 5, 5, -10, -10);
+            // Inner bright border
+            g.setColor(shieldGlowColor);
             g.setStroke(new BasicStroke(1.5F));
-            this.gDrawRect(g, 6, 6, -12, -12);
+            this.gDrawRect(g, 7, 7, -14, -14);
             g.setStroke(new BasicStroke(1.0F));
         }
         

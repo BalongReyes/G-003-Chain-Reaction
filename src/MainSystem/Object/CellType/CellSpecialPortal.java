@@ -96,29 +96,68 @@ public class CellSpecialPortal extends Cell{
                     g.setColor(this.portalLineColor);
                 }
 
-                Stroke dashed = new BasicStroke(3.0F, 0, 2, 0.0F, new float[]{12.0f, 9.0f}, specialPortalDashPhase[d.index]);
-                
                 if(this.getManagerSideCell().getDistance(c, d) >= 2){
-                    switch(d){
-                        case D -> {
-                            if(this.specialPortalUnderground[d.index]){
-                                g.setStroke(dashed);
-                                g.drawLine(this.getX() + 20, this.getY() + 20, c.getX() + 20, c.getY() + 20);
-                            }else{
-                                g.setStroke(new BasicStroke(3.0F));
-                                g.drawLine(this.getX() + 20, this.getY() + 20, c.getX() + 20, c.getY() + 20);
-                            }
-                        }
-                        case R -> {
-                            if(this.specialPortalUnderground[d.index]){
-                                g.setStroke(dashed);
-                                g.drawLine(this.getX() + 20, this.getY() + 20, c.getX() + 20, c.getY() + 20);
-                            }else{
-                                g.setStroke(new BasicStroke(3.0F));
-                                g.drawLine(this.getX() + 20, this.getY() + 20, c.getX() + 20, c.getY() + 20);
-                            }
-                        }
+                    Color baseColor = g.getColor();
+                    int cx1 = (int)this.getX() + 20;
+                    int cy1 = (int)this.getY() + 20;
+                    int cx2 = (int)c.getX() + 20;
+                    int cy2 = (int)c.getY() + 20;
+                    
+                    Stroke[] strokes;
+                    if(this.specialPortalUnderground[d.index]){
+                        strokes = new Stroke[]{
+                            new BasicStroke(14.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 0.0F, new float[]{12.0f, 9.0f}, specialPortalDashPhase[d.index]),
+                            new BasicStroke(9.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 0.0F, new float[]{12.0f, 9.0f}, specialPortalDashPhase[d.index]),
+                            new BasicStroke(5.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 0.0F, new float[]{12.0f, 9.0f}, specialPortalDashPhase[d.index]),
+                            new BasicStroke(2.5F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 0.0F, new float[]{12.0f, 9.0f}, specialPortalDashPhase[d.index]),
+                            new BasicStroke(1.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 0.0F, new float[]{12.0f, 9.0f}, specialPortalDashPhase[d.index])
+                        };
+                    } else {
+                        strokes = new Stroke[]{
+                            new BasicStroke(14.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND),
+                            new BasicStroke(9.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND),
+                            new BasicStroke(5.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND),
+                            new BasicStroke(2.5F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND),
+                            new BasicStroke(1.0F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                        };
                     }
+
+                    g.setStroke(strokes[0]);
+                    g.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 20));
+                    g.drawLine(cx1, cy1, cx2, cy2);
+                    
+                    g.setStroke(strokes[1]);
+                    g.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 50));
+                    g.drawLine(cx1, cy1, cx2, cy2);
+                    
+                    g.setStroke(strokes[2]);
+                    g.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 120));
+                    g.drawLine(cx1, cy1, cx2, cy2);
+                    
+                    g.setStroke(strokes[3]);
+                    g.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 200));
+                    g.drawLine(cx1, cy1, cx2, cy2);
+                    
+                    g.setStroke(strokes[4]);
+                    g.setColor(Color.WHITE);
+                    g.drawLine(cx1, cy1, cx2, cy2);
+                    
+                    g.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 40));
+                    g.fillOval(cx1 - 10, cy1 - 10, 20, 20);
+                    g.fillOval(cx2 - 10, cy2 - 10, 20, 20);
+
+                    g.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 120));
+                    g.fillOval(cx1 - 6, cy1 - 6, 12, 12);
+                    g.fillOval(cx2 - 6, cy2 - 6, 12, 12);
+
+                    g.setColor(new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 220));
+                    g.fillOval(cx1 - 3, cy1 - 3, 6, 6);
+                    g.fillOval(cx2 - 3, cy2 - 3, 6, 6);
+
+                    g.setColor(Color.WHITE);
+                    g.fillOval(cx1 - 1, cy1 - 1, 2, 2);
+                    g.fillOval(cx2 - 1, cy2 - 1, 2, 2);
+
                     g.setStroke(new BasicStroke(1.0F));
                 }
             }
