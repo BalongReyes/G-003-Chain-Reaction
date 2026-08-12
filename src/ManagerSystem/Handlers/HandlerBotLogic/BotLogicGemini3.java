@@ -87,6 +87,31 @@ public class BotLogicGemini3 {
         return runLazySMP(botPlayer, rootBoard, timeBudget);
     }
 
+    public static int calculateBestMoveFastMode(Player botPlayer, MachineLearningSystem.FastSimulationBoard fsb, long timeBudget) {
+        VirtualBoard rootBoard = new VirtualBoard(fsb);
+        
+        // Quick 1-ply win check
+        int[] validMoves = rootBoard.getValidMoveIndices(botPlayer);
+        if (validMoves.length == 0) return -1;
+        if (validMoves.length == 1) return validMoves[0];
+        
+        for (int moveIdx : validMoves) {
+            VirtualBoard testBoard = new VirtualBoard(rootBoard);
+            double delta = testBoard.applyMoveIdx(moveIdx, botPlayer);
+            if (delta >= WIN_SCORE) return moveIdx;
+        }
+
+        SharedState shared = new SharedState();
+        long startTime = System.currentTimeMillis();
+        SearchWorker worker = new SearchWorker(shared, rootBoard, botPlayer, startTime, timeBudget, 0);
+        worker.search();
+        
+        if (shared.globalBestMove != -1) {
+            return shared.globalBestMove;
+        }
+        return validMoves[0];
+    }
+
     private static Cell runLazySMP(Player botPlayer, VirtualBoard rootBoard, long timeLimitMs) {
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors() - 1); // Leave 1 for UI
         if (currentDifficulty == Difficulty.MEDIUM) cores = 1; // Medium doesn't use SMP
@@ -394,6 +419,51 @@ public class BotLogicGemini3 {
         int[] simulatedAtomsPlayed;
         boolean[] isPlayerInGame;
 
+        public VirtualBoard(MachineLearningSystem.FastSimulationBoard fsb) {
+            this.activeCellCount = fsb.activeCellCount;
+            this.indexToCell = fsb.indexToCell;
+            this.maxAtomsArr = fsb.maxAtomsArr;
+            this.explosionTargetsArr = fsb.explosionTargetsArr;
+            this.isShieldArr = fsb.isShieldArr;
+            this.hasShields = fsb.hasShields;
+            
+            this.positionWeights = new double[activeCellCount];
+            for (int i = 0; i < activeCellCount; i++) {
+                int numTargets = explosionTargetsArr[i].length;
+                if (numTargets == 1) positionWeights[i] = 15.0;
+                else if (numTargets == 2) positionWeights[i] = 10.0;
+                else if (numTargets == 3) positionWeights[i] = 6.0;
+                else if (numTargets == 4) positionWeights[i] = 3.0;
+                else positionWeights[i] = 2.0;
+            }
+
+            Random rng = new Random(0xCAFEBABE_DEADBEEFL);
+            zobristAtoms = new long[activeCellCount][6 * MAX_PLAYERS];
+            for (int i = 0; i < activeCellCount; i++) {
+                for (int j = 0; j < 6 * MAX_PLAYERS; j++) zobristAtoms[i][j] = rng.nextLong();
+            }
+            zobristPlayer = new long[MAX_PLAYERS];
+            for (int i = 0; i < MAX_PLAYERS; i++) zobristPlayer[i] = rng.nextLong();
+
+            this.atoms = new int[activeCellCount];
+            this.owners = new Player[activeCellCount];
+            this.atomMaskArr = new int[activeCellCount];
+            this.shieldOwnerArr = new Player[activeCellCount];
+            this.shieldDamageArr = new int[activeCellCount];
+            this.cellCounts = new int[MAX_PLAYERS];
+            this.simulatedAtomsPlayed = new int[MAX_PLAYERS];
+            this.isPlayerInGame = new boolean[MAX_PLAYERS];
+
+            System.arraycopy(fsb.atoms, 0, this.atoms, 0, activeCellCount);
+            System.arraycopy(fsb.owners, 0, this.owners, 0, activeCellCount);
+            System.arraycopy(fsb.atomMaskArr, 0, this.atomMaskArr, 0, activeCellCount);
+            System.arraycopy(fsb.shieldOwnerArr, 0, this.shieldOwnerArr, 0, activeCellCount);
+            System.arraycopy(fsb.shieldDamageArr, 0, this.shieldDamageArr, 0, activeCellCount);
+            System.arraycopy(fsb.cellCounts, 0, this.cellCounts, 0, MAX_PLAYERS);
+            System.arraycopy(fsb.simulatedAtomsPlayed, 0, this.simulatedAtomsPlayed, 0, MAX_PLAYERS);
+            System.arraycopy(fsb.isPlayerInGame, 0, this.isPlayerInGame, 0, MAX_PLAYERS);
+        }
+
         public VirtualBoard(Main main) {
             hasShields = false;
             List<Cell> activeCells = new ArrayList<>();
@@ -551,13 +621,43 @@ public class BotLogicGemini3 {
             int[] temp = new int[activeCellCount];
             int count = 0;
             for (int i = 0; i < activeCellCount; i++) {
-                if (maxAtomsArr[i] <= 0) continue;
+                int maxA = maxAtomsArr[i];
+                if (maxA <= 0) continue;
+                
                 if (isShieldArr != null && isShieldArr[i]) {
                     Player sOwner = shieldOwnerArr[i];
                     if (sOwner != null && sOwner != p && sOwner != Player.Dead) continue;
                 }
-                Player owner = owners[i];
-                if (owner == null || owner == p || owner == Player.Dead) temp[count++] = i;
+                
+                int curA = atoms[i];
+                if (curA == 0 || owners[i] == Player.Dead) {
+                    temp[count++] = i;
+                    continue;
+                }
+                if (curA >= maxA) {
+                    if ((atomMaskArr[i] & (1 << p.ordinal())) != 0) temp[count++] = i;
+                    continue;
+                }
+                
+                boolean valid = false;
+                switch (maxA) {
+                    case 1:
+                    case 2:
+                        valid = true;
+                        break;
+                    case 3:
+                        if (curA == 1) valid = true;
+                        else if (curA == 2 && (atomMaskArr[i] & (1 << p.ordinal())) != 0) valid = true;
+                        break;
+                    case 4:
+                        if (curA <= 2) valid = true;
+                        else if (curA == 3 && (atomMaskArr[i] & (1 << p.ordinal())) != 0) valid = true;
+                        break;
+                    default:
+                        valid = true;
+                        break;
+                }
+                if (valid) temp[count++] = i;
             }
             int[] moves = new int[count];
             System.arraycopy(temp, 0, moves, 0, count);

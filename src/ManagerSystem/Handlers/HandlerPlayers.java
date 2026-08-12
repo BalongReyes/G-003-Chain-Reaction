@@ -13,6 +13,9 @@ public class HandlerPlayers{
 
     public Player currentPlayer = Player.Player1;
     
+    public MainSystem.Object.Cell lastBotMove = null;
+    public Player lastBotPlayer = null;
+    
 // ===========================================================================================================
     
     public int movesPerTurn = 1;
@@ -78,21 +81,11 @@ public class HandlerPlayers{
                     new Thread(() -> {
                         long calculationStartTime = System.currentTimeMillis();
                         try {
-                            MainSystem.Object.Cell bestCell;
-                            switch (botPlayer.botType) {
-                                case CLAUDE:
-                                    bestCell = BotLogicClaude.calculateBestMove(botPlayer, main);
-                                    break;
-                                case GEMINI2:
-                                    bestCell = BotLogicGemini2.calculateBestMove(botPlayer, main);
-                                    break;
-                                case GEMINI3:
-                                    bestCell = BotLogicGemini3.calculateBestMove(botPlayer, main);
-                                    break;
-                                case GEMINI:
-                                default:
-                                    bestCell = BotLogicGemini.calculateBestMove(botPlayer, main);
-                                    break;
+                            MainSystem.Object.Cell bestCell = null;
+                            if (botPlayer.botType != null && botPlayer.botType.getClassName() != null) {
+                                Class<?> logicClass = Class.forName(botPlayer.botType.getClassName());
+                                java.lang.reflect.Method method = logicClass.getMethod("calculateBestMove", Player.class, Main.class);
+                                bestCell = (MainSystem.Object.Cell) method.invoke(null, botPlayer, main);
                             }
                             botMoveResult = bestCell;
                         } catch (Exception e) {
@@ -116,15 +109,8 @@ public class HandlerPlayers{
                 isBotCalculating = false;
                 botFinishedCalculating = false;
                 if(botMoveResult != null){
-                    // Keep all classes' indicators in sync for the rendering system
-                    BotLogicGemini.lastBotMove        = botMoveResult;
-                    BotLogicGemini.lastBotPlayer      = currentPlayer;
-                    BotLogicGemini2.lastBotMove       = botMoveResult;
-                    BotLogicGemini2.lastBotPlayer     = currentPlayer;
-                    BotLogicGemini3.lastBotMove       = botMoveResult;
-                    BotLogicGemini3.lastBotPlayer     = currentPlayer;
-                    BotLogicClaude.lastBotMove        = botMoveResult;
-                    BotLogicClaude.lastBotPlayer      = currentPlayer;
+                    lastBotMove = botMoveResult;
+                    lastBotPlayer = currentPlayer;
                     botMoveResult.clickLeftConfirmed();
                 }else{
                     nextPlayerForced();

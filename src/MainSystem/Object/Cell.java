@@ -695,8 +695,8 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
 
     
     protected void drawBotMoveIndicator(Graphics2D g) {
-        if (BotLogicGemini.lastBotMove == this && BotLogicGemini.lastBotPlayer != null && !main.isSimulating()) {
-            g.setColor(BotLogicGemini.lastBotPlayer.color);
+        if (main.handlerPlayers.lastBotMove == this && main.handlerPlayers.lastBotPlayer != null && !main.isSimulating()) {
+            g.setColor(main.handlerPlayers.lastBotPlayer.color);
             g.setStroke(new java.awt.BasicStroke(2.0F, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_BEVEL, 0, new float[]{4}, 0));
             this.gDrawRect(g, 1, 1, -2, -2);
             g.setStroke(new java.awt.BasicStroke(1.0F));
@@ -721,8 +721,8 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
             
             if (draw) {
                 g.setColor(Color.white);
-            } else if (BotLogicGemini.lastBotMove != null && BotLogicGemini.lastBotMove.rx == this.rx && !main.isSimulating() && BotLogicGemini.lastBotPlayer != null) {
-                g.setColor(BotLogicGemini.lastBotPlayer.color);
+            } else if (main.handlerPlayers.lastBotMove != null && main.handlerPlayers.lastBotMove.rx == this.rx && !main.isSimulating() && main.handlerPlayers.lastBotPlayer != null) {
+                g.setColor(main.handlerPlayers.lastBotPlayer.color);
             } else {
                 g.setColor(this.coordinateDefaultColor);
             }
@@ -738,8 +738,8 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
             
             if (draw) {
                 g.setColor(Color.white);
-            } else if (BotLogicGemini.lastBotMove != null && BotLogicGemini.lastBotMove.ry == this.ry && !main.isSimulating() && BotLogicGemini.lastBotPlayer != null) {
-                g.setColor(BotLogicGemini.lastBotPlayer.color);
+            } else if (main.handlerPlayers.lastBotMove != null && main.handlerPlayers.lastBotMove.ry == this.ry && !main.isSimulating() && main.handlerPlayers.lastBotPlayer != null) {
+                g.setColor(main.handlerPlayers.lastBotPlayer.color);
             } else {
                 g.setColor(this.coordinateDefaultColor);
             }
@@ -1072,3 +1072,4 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
 // </editor-fold>
     
 }
+// Cache bust

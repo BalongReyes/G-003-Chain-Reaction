@@ -50,8 +50,8 @@ public class CellShield extends Cell{
                 getManagerShield().incrementShieldDestroy();
                 if(getManagerShield().getShieldDestroy() >= SettingsCell.maxShieldHeath){
                     getManagerShield().reset();
-                    return false;
                 }
+                return false;
             }
         }
         return true;

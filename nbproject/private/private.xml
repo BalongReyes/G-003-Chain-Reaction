@@ -6,6 +6,13 @@
             <file>file:/D:/Java/G-003-Chain-Reaction/src/DataSystem/Data/Player.java</file>
             <file>file:/D:/Java/G-003-Chain-Reaction/src/MainSystem/Object/PlayerIndicate.java</file>
         </group>
-        <group name="Java"/>
+        <group name="Java">
+            <file>file:/D:/Java/G-003-Chain-Reaction/src/MainSystem/Main/Main.java</file>
+            <file>file:/D:/Java/G-003-Chain-Reaction/src/DataSystem/Data/BotType.java</file>
+            <file>file:/D:/Java/G-003-Chain-Reaction/src/MachineLearningSystem/Trainer.java</file>
+            <file>file:/D:/Java/G-003-Chain-Reaction/src/DataSystem/Data/Player.java</file>
+            <file>file:/D:/Java/G-003-Chain-Reaction/src/DataSystem/Data/TrainingPlayer.java</file>
+            <file>file:/D:/Java/G-003-Chain-Reaction/src/ManagerSystem/Manager/ManagerCell/ManagerAtoms.java</file>
+        </group>
     </open-files>
 </project-private>

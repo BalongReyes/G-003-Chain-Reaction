@@ -19,7 +19,6 @@ import ManagerSystem.Handlers.HandlerPlayers;
 import ManagerSystem.Handlers.HandlerSystem.HandlerClick;
 import ManagerSystem.Handlers.HandlerSystem.HandlerRender;
 import ManagerSystem.Handlers.HandlerSystem.HandlerTick;
-import ManagerSystem.Listeners.KeyListener;
 import Settings.SettingsCell;
 import java.awt.BasicStroke;
 import java.awt.Dimension;
@@ -50,6 +49,8 @@ public class Main {
     public final HandlerObjects handlerObjects = new HandlerObjects();
     public final HandlerClick handlerClick = new HandlerClick();
 
+    public boolean TrainingMode = false;
+
     // Constructor
     // ===============================================================================================
 
@@ -63,8 +64,13 @@ public class Main {
 
     private void init() {
         setDefaults();
-        setWindow();
-        startThreads();
+
+        if (TrainingMode) {
+            new MachineLearningSystem.Trainer(this).start();
+        } else {
+            setWindow();
+            startThreads();
+        }
     }
 
     // Constructor's Methods
