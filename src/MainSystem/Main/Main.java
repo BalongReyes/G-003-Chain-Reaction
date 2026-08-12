@@ -49,7 +49,7 @@ public class Main {
     public final HandlerObjects handlerObjects = new HandlerObjects();
     public final HandlerClick handlerClick = new HandlerClick();
 
-    public boolean TrainingMode = false;
+    public boolean TrainingMode = true;
 
     // Constructor
     // ===============================================================================================

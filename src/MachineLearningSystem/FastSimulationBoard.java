@@ -5,9 +5,11 @@ import DataSystem.ID.IDDirection;
 import MainSystem.Main.Main;
 import MainSystem.Object.Cell;
 import MainSystem.Object.CellType.CellCannon;
+import MainSystem.Object.CellType.CellMirror;
 import MainSystem.Object.CellType.CellTeleport;
 import MainSystem.Object.CellType.CellBlackHole;
 import MainSystem.Object.CellType.CellShield;
+import MainSystem.Object.CellType.CellMoveable;
 import Settings.SettingsCell;
 
 import java.util.*;
@@ -22,6 +24,11 @@ public class FastSimulationBoard {
     public int      activeCellCount;
     public boolean[] isShieldArr;
     public boolean  hasShields;
+    public boolean  hasMoveable;
+    public int[][]  mirrorPartnerIndices;
+    public int[]    rxArr;
+    public int[]    ryArr;
+    public int[]    moveableArr;
     private static final int MAX_PLAYERS = Player.values().length;
 
     public int[]    atoms;
@@ -38,6 +45,7 @@ public class FastSimulationBoard {
     
     public FastSimulationBoard(Main main) {
         hasShields = false;
+        hasMoveable = false;
         List<Cell> activeCells = new ArrayList<>();
         for (Cell c : main.handlerCell.getArray()) {
             if (!c.isCellSpace()) activeCells.add(c);
@@ -70,9 +78,18 @@ public class FastSimulationBoard {
         atomMaskArr         = new int[activeCellCount];
         shieldOwnerArr      = new Player[activeCellCount];
         shieldDamageArr     = new int[activeCellCount];
+        rxArr               = new int[activeCellCount];
+        ryArr               = new int[activeCellCount];
+        moveableArr         = new int[activeCellCount];
 
         for (int i = 0; i < activeCellCount; i++) {
             Cell c = indexToCell[i];
+            rxArr[i] = c.rx;
+            ryArr[i] = c.ry;
+            if (c instanceof CellMoveable) {
+                moveableArr[i] = ((CellMoveable) c).getMoveable();
+                hasMoveable = true;
+            }
             atoms[i]  = c.getManagerAtoms().atomsSize();
             owners[i] = c.getManagerAtoms().getPlayer();
 
@@ -80,8 +97,7 @@ public class FastSimulationBoard {
             for (Player p : c.getManagerAtoms().getDifferentAtoms()) mask |= (1 << p.ordinal());
             atomMaskArr[i] = mask;
 
-            if (c instanceof CellBlackHole) maxAtomsArr[i] = 999_999;
-            else maxAtomsArr[i] = c.getManagerAtoms().getMaxAtoms();
+            maxAtomsArr[i] = c.getManagerAtoms().getMaxAtoms();
 
             if (c instanceof CellShield) {
                 isShieldArr[i] = true;
@@ -118,6 +134,25 @@ public class FastSimulationBoard {
             for (int j = 0; j < targets.size(); j++) explosionTargetsArr[i][j] = cellToIndex.get(targets.get(j));
         }
 
+        // Build mirror partner lookup
+        mirrorPartnerIndices = new int[activeCellCount][];
+        for (int i = 0; i < activeCellCount; i++) {
+            Cell c = indexToCell[i];
+            if (c instanceof CellMirror) {
+                CellMirror cm = (CellMirror) c;
+                java.util.List<Cell> partners = cm.getManagerMirror().getMirrorCells();
+                java.util.List<Integer> partnerIdx = new java.util.ArrayList<>();
+                for (Cell p : partners) {
+                    Integer idx = cellToIndex.get(p);
+                    if (idx != null) partnerIdx.add(idx);
+                }
+                mirrorPartnerIndices[i] = new int[partnerIdx.size()];
+                for (int j = 0; j < partnerIdx.size(); j++) mirrorPartnerIndices[i][j] = partnerIdx.get(j);
+            } else {
+                mirrorPartnerIndices[i] = new int[0];
+            }
+        }
+
         cellCounts = new int[MAX_PLAYERS];
         for (int i = 0; i < activeCellCount; i++) {
             if (owners[i] != null) cellCounts[owners[i].ordinal()]++;
@@ -134,11 +169,23 @@ public class FastSimulationBoard {
     public FastSimulationBoard(FastSimulationBoard other) {
         this.indexToCell         = other.indexToCell;
         this.maxAtomsArr         = other.maxAtomsArr;
-        this.explosionTargetsArr = other.explosionTargetsArr;
         this.activeCellCount     = other.activeCellCount;
         this.isShieldArr         = other.isShieldArr;
         this.hasShields          = other.hasShields;
-        this.gridToIndex         = other.gridToIndex;
+        this.hasMoveable         = other.hasMoveable;
+        this.mirrorPartnerIndices = other.mirrorPartnerIndices;
+
+        this.gridToIndex = new int[17][17];
+        for(int x=0; x<17; x++) System.arraycopy(other.gridToIndex[x], 0, this.gridToIndex[x], 0, 17);
+
+        this.explosionTargetsArr = new int[activeCellCount][];
+        System.arraycopy(other.explosionTargetsArr, 0, this.explosionTargetsArr, 0, activeCellCount);
+        
+        this.rxArr = new int[activeCellCount];
+        this.ryArr = new int[activeCellCount];
+        this.moveableArr = other.moveableArr;
+        System.arraycopy(other.rxArr, 0, this.rxArr, 0, activeCellCount);
+        System.arraycopy(other.ryArr, 0, this.ryArr, 0, activeCellCount);
 
         this.atoms       = new int[activeCellCount];
         this.owners      = new Player[activeCellCount];
@@ -272,6 +319,15 @@ public class FastSimulationBoard {
             setCellOwner(moveIdx, p);
         }
 
+        // Mirror sync: propagate atom addition to all mirror partners
+        if (mirrorPartnerIndices[moveIdx].length > 0) {
+            for (int mi : mirrorPartnerIndices[moveIdx]) {
+                atoms[mi] = atoms[moveIdx];
+                atomMaskArr[mi] = atomMaskArr[moveIdx];
+                setCellOwner(mi, owners[moveIdx]);
+            }
+        }
+
         if (simulatedAtomsPlayed[p.ordinal()] == -1) simulatedAtomsPlayed[p.ordinal()] = 1;
         else simulatedAtomsPlayed[p.ordinal()]++;
 
@@ -280,6 +336,12 @@ public class FastSimulationBoard {
 
         if (atoms[moveIdx] >= maxA) {
             explodeQueue[tail++] = moveIdx;
+            // Also enqueue mirror partners for explosion
+            for (int mi : mirrorPartnerIndices[moveIdx]) {
+                if (atoms[mi] >= maxAtomsArr[mi]) {
+                    explodeQueue[tail++] = mi;
+                }
+            }
             score += 100;
         } else if (atoms[moveIdx] == maxA - 1) {
             score += 40;
@@ -354,6 +416,10 @@ public class FastSimulationBoard {
                     setCellOwner(adj, popPlayer);
                 }
             }
+
+            if (hasMoveable && moveableArr[current] > 0) {
+                processMoveable(current);
+            }
         }
 
         boolean botAlive = cellCounts[p.ordinal()] > 0;
@@ -371,5 +437,156 @@ public class FastSimulationBoard {
         if (!enemyAlive) return 1_000_000_000;
 
         return score;
+    }
+
+    private void processMoveable(int cellIdx) {
+        int m = moveableArr[cellIdx];
+        int cx = rxArr[cellIdx];
+        int cy = ryArr[cellIdx];
+        int dx = 0, dy = 0;
+
+        if (m == 1) { // Vertical
+            if (cy < 16 && gridToIndex[cx][cy + 1] == -1) {
+                dx = 0; dy = 1;
+            } else if (cy > 0 && gridToIndex[cx][cy - 1] == -1) {
+                dx = 0; dy = -1;
+            }
+        } else if (m == 2) { // Horizontal
+            if (cx > 0 && gridToIndex[cx - 1][cy] == -1) {
+                dx = -1; dy = 0;
+            } else if (cx < 16 && gridToIndex[cx + 1][cy] == -1) {
+                dx = 1; dy = 0;
+            }
+        }
+
+        if (dx == 0 && dy == 0) return;
+
+        int nx = cx;
+        int ny = cy;
+        int distance = 0;
+        int maxDistance = 17;
+        
+        while (distance < maxDistance) {
+            int tx = nx + dx;
+            int ty = ny + dy;
+            if (tx < 0 || tx >= 17 || ty < 0 || ty >= 17) break;
+            if (gridToIndex[tx][ty] != -1) break;
+            nx = tx;
+            ny = ty;
+            distance++;
+        }
+
+        if (distance == 0) return;
+
+        gridToIndex[cx][cy] = -1;
+        gridToIndex[nx][ny] = cellIdx;
+        rxArr[cellIdx] = nx;
+        ryArr[cellIdx] = ny;
+
+        for (int i = 0; i < 8; i++) {
+            int ddx = getDirX(i);
+            int ddy = getDirY(i);
+            int tx = cx;
+            int ty = cy;
+            while (true) {
+                tx += ddx; ty += ddy;
+                if (tx < 0 || tx >= 17 || ty < 0 || ty >= 17) break;
+                int nIdx = gridToIndex[tx][ty];
+                if (nIdx != -1) {
+                    removeTarget(nIdx, cellIdx);
+                    break;
+                }
+            }
+        }
+
+        List<Integer> newTargetsList = new ArrayList<>();
+        Cell c = indexToCell[cellIdx];
+        
+        for (int i = 0; i < 8; i++) {
+            IDDirection dir = DataSystem.ID.IDDirection.values()[i];
+            if (!c.supportDiagonal() && dir.isDiagonal()) continue;
+            
+            int ddx = getDirX(i);
+            int ddy = getDirY(i);
+            int tx = nx;
+            int ty = ny;
+            
+            while (true) {
+                tx += ddx; ty += ddy;
+                if (tx < 0 || tx >= 17 || ty < 0 || ty >= 17) break;
+                int nIdx = gridToIndex[tx][ty];
+                if (nIdx != -1) {
+                    Cell tC = indexToCell[nIdx];
+                    IDDirection inverted = dir.getInverted();
+                    if (tC.supportDiagonal() || !inverted.isDiagonal()) {
+                        boolean blocked = false;
+                        if (tC.getCellPart() == DataSystem.Type.TypeCellPart.noEntry) {
+                            if (((MainSystem.Object.CellType.CellNoEntry)tC).getNoEntry() == inverted) blocked = true;
+                        }
+                        if (!blocked) {
+                            addTarget(nIdx, cellIdx);
+                        }
+                    }
+                    newTargetsList.add(nIdx);
+                    break;
+                }
+            }
+        }
+        
+        int[] nt = new int[newTargetsList.size()];
+        for (int j = 0; j < nt.length; j++) nt[j] = newTargetsList.get(j);
+        explosionTargetsArr[cellIdx] = nt;
+    }
+
+    private void removeTarget(int fromIdx, int targetToRemove) {
+        int[] targets = explosionTargetsArr[fromIdx];
+        int count = 0;
+        for (int t : targets) if (t == targetToRemove) count++;
+        if (count == 0) return;
+        
+        int[] nt = new int[targets.length - count];
+        int j = 0;
+        for (int t : targets) {
+            if (t != targetToRemove) nt[j++] = t;
+        }
+        explosionTargetsArr[fromIdx] = nt;
+    }
+
+    private void addTarget(int toIdx, int targetToAdd) {
+        int[] targets = explosionTargetsArr[toIdx];
+        for (int t : targets) if (t == targetToAdd) return;
+        
+        int[] nt = new int[targets.length + 1];
+        System.arraycopy(targets, 0, nt, 0, targets.length);
+        nt[targets.length] = targetToAdd;
+        explosionTargetsArr[toIdx] = nt;
+    }
+
+    private int getDirX(int dirIndex) {
+        switch(dirIndex) {
+            case 0: return 0;
+            case 1: return 0;
+            case 2: return -1;
+            case 3: return 1;
+            case 4: return -1;
+            case 5: return 1;
+            case 6: return -1;
+            case 7: return 1;
+        }
+        return 0;
+    }
+    
+    private int getDirY(int dirIndex) {
+        switch(dirIndex) {
+            case 0: return -1;
+            case 1: return 1;
+            case 2: return 0;
+            case 3: return 0;
+            case 4: return -1;
+            case 5: return -1;
+            case 6: return 1;
+            case 7: return 1;
+        }
+        return 0;
     }
 }
