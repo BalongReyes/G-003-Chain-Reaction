@@ -19,6 +19,16 @@ public class CellNoEntry extends Cell{
         cellPart = TypeCellPart.noEntry;
     }
 
+    @Override
+    public void initFromMapData(int mapBitTeleport, int mapBitNoEntry, int mapBitMoveable, int mapBitMirror) {
+        if(mapBitNoEntry >= 0) setNoEntry(mapBitNoEntry);
+    }
+
+    @Override
+    public IDDirection getBlockedDirection() {
+        return noEntry;
+    }
+
 // ManagerOneWay =============================================================================================
     
     private IDDirection noEntry;

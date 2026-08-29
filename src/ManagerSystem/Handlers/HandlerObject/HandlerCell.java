@@ -9,7 +9,6 @@ import MainSystem.Object.Cell;
 import MainSystem.Object.CellType.CellMirror;
 import MainSystem.Object.CellType.CellMoveable;
 import MainSystem.Object.CellType.CellTeleport;
-import MainSystem.Object.CellType.CellNoEntry;
 import MainSystem.Object.CellType.CellSidePortal;
 import MainSystem.Object.CellType.CellSpecialPortal;
 import ManagerSystem.Manager.ManagerCell.ManagerSideCell;
@@ -241,14 +240,7 @@ public class HandlerCell{
         
         for(Cell sC : getArray()){
             sC.resetManagerSideCell();
-            switch(sC.getCellPart()){
-                case specialPortal -> {
-                    ((CellSpecialPortal)sC).resetSpecialPortalUnderground();
-                }
-                case sidePortal -> {
-                    ((CellSidePortal)sC).resetHighlightSidePortal();
-                }
-            }
+            sC.resetTypeState();
         }
         
         for(Cell sC : getArray()){
@@ -256,10 +248,9 @@ public class HandlerCell{
                 if (!sC.supportDiagonal() && d.isDiagonal()) continue;
                 
                 Cell tC = getCell(sC, d);
-                if(sC.getCellPart() == TypeCellPart.noEntry){
-                    if(((CellNoEntry)sC).getNoEntry() == d){
-                        continue;
-                    }
+                IDDirection blocked = sC.getBlockedDirection();
+                if(blocked != null && blocked == d){
+                    continue;
                 }
                 sC.getManagerSideCell().setSide(tC, d);
             }
@@ -376,12 +367,7 @@ public class HandlerCell{
 
         for(Cell sC : getArray()){
             sC.updateMaxAtoms();
-            switch(sC){
-                case CellTeleport ct -> ct.updateTeleport();
-                case CellMirror cm -> cm.updateMirror();
-                default -> {
-                }
-            }
+            sC.updateTypeLinks();
         }
         
         resetFocused();

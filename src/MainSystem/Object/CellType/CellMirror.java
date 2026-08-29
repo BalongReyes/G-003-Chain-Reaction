@@ -34,6 +34,21 @@ public class CellMirror extends Cell {
         animationTick2 = MethodsNumber.getRandomNumber(0, 40);
     }
 
+    @Override
+    public int getFixedMaxAtoms() {
+        return 4;
+    }
+
+    @Override
+    public void initFromMapData(int mapBitTeleport, int mapBitNoEntry, int mapBitMoveable, int mapBitMirror) {
+        if(mapBitMirror >= 0) setMirror(mapBitMirror);
+    }
+
+    @Override
+    public void updateTypeLinks() {
+        updateMirror();
+    }
+
     public ManagerMirror getManagerMirror() {
         return managerMirror;
     }

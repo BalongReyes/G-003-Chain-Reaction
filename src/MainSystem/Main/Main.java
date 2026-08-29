@@ -7,10 +7,7 @@ import DataSystem.Maps.AbstractMap;
 import DataSystem.Maps.*;
 import DataSystem.Type.TypeCellPart;
 import MainSystem.Object.Cell;
-import MainSystem.Object.CellType.CellMirror;
-import MainSystem.Object.CellType.CellTeleport;
 import MainSystem.Object.CellType.CellMoveable;
-import MainSystem.Object.CellType.CellNoEntry;
 import MainSystem.Object.PlayerIndicate;
 import MainSystem.Threads.ThreadProcess;
 import ManagerSystem.Handlers.HandlerObjects;
@@ -50,6 +47,7 @@ public class Main {
     public final HandlerClick handlerClick = new HandlerClick();
 
     public boolean TrainingMode = true;
+    public boolean TrainingOnlyMode = false;
 
     // Constructor
     // ===============================================================================================
@@ -125,8 +123,9 @@ public class Main {
             if (c.cellHideHint) {
                 cellHideHint = true;
             }
-            if (c.focused || c.cellHideHint)
+            if (cellFocused != null && cellHideHint) {
                 break;
+            }
         }
 
         tickSimulateReaction();
@@ -308,20 +307,7 @@ public class Main {
                         Cell c = TypeCellPart.createCell(typeCell, this.borderSize + this.gapSize + x * this.totalSize,
                                 this.borderSize + this.gapSize + y * this.totalSize + 10, x, y);
 
-                        switch (typeCell) {
-                            case teleport -> {
-                                ((CellTeleport) c).setTeleport(mapBitTeleport);
-                            }
-                            case noEntry -> {
-                                ((CellNoEntry) c).setNoEntry(mapBitNoEntry);
-                            }
-                            case moveable -> {
-                                ((CellMoveable) c).setMoveable(mapBitMoveable);
-                            }
-                            case mirror -> {
-                                ((CellMirror) c).setMirror(mapBitMirror);
-                            }
-                        }
+                        c.initFromMapData(mapBitTeleport, mapBitNoEntry, mapBitMoveable, mapBitMirror);
 
                         if (x == SettingsCell.xCell - 1) {
                             c.drawYcoord = true;

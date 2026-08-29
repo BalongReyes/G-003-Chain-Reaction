@@ -24,6 +24,16 @@ public class CellTeleport extends Cell{
         cellPart = TypeCellPart.teleport;
         managerTeleport = new ManagerTeleport(this);
     }
+
+    @Override
+    public void initFromMapData(int mapBitTeleport, int mapBitNoEntry, int mapBitMoveable, int mapBitMirror) {
+        if(mapBitTeleport >= 0) setTeleport(mapBitTeleport);
+    }
+
+    @Override
+    public void updateTypeLinks() {
+        updateTeleport();
+    }
     
 // ManagerMirror =============================================================================================
     

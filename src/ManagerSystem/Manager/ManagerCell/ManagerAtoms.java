@@ -3,7 +3,6 @@ package ManagerSystem.Manager.ManagerCell;
 import DataSystem.State.StateCell;
 import DataSystem.Data.Player;
 import DataSystem.Type.TypeCellPart;
-import static DataSystem.Type.TypeCellPart.special;
 import MainSystem.Main.Console;
 import MainSystem.Object.Cell;
 import java.awt.Color;
@@ -67,37 +66,28 @@ public class ManagerAtoms{
 
     public void updateMaxAtoms(TypeCellPart cellPart, ManagerSideCell managerSideCell){
         this.maxAtoms = 0;
-        if(cellPart != TypeCellPart.space) switch(cellPart){
-            case special -> {
-                setMaxAtoms(1);
-            }
-            case mirror -> {
-                setMaxAtoms(4);
-            }
-            case cannon -> {
-                setMaxAtoms(3);
-            }
-            case blackHole -> {
-                setMaxAtoms(6);
-            }
-            default -> {
-                switch(managerSideCell.countSide()){
-                    case 2 -> {
-                        if(!managerSideCell.haveV() && !managerSideCell.haveH()){
-                            setMaxAtoms(1);
-                        }else{
-                            setMaxAtoms(2);
-                        }
-                    }
-                    case 3 -> {
+        if(cellPart == TypeCellPart.space) return;
+
+        int fixed = parent.getFixedMaxAtoms();
+        if(fixed >= 0){
+            setMaxAtoms(fixed);
+        } else {
+            switch(managerSideCell.countSide()){
+                case 2 -> {
+                    if(!managerSideCell.haveV() && !managerSideCell.haveH()){
+                        setMaxAtoms(1);
+                    }else{
                         setMaxAtoms(2);
                     }
-                    case 4 -> {
-                        setMaxAtoms(3);
-                    }
-                    default ->{
-                        setMaxAtoms(1);
-                    }
+                }
+                case 3 -> {
+                    setMaxAtoms(2);
+                }
+                case 4 -> {
+                    setMaxAtoms(3);
+                }
+                default ->{
+                    setMaxAtoms(1);
                 }
             }
         }

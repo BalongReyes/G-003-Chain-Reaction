@@ -56,6 +56,7 @@ public class HandlerTick{
             for(Tickable t : getArray()){
                 t.tick();
             }
+            MainSystem.Object.ParticleSystem.tick();
             main.tick();
         }
     }

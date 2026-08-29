@@ -14,11 +14,6 @@ import MainSystem.Abstract.AbstractObject;
 import MainSystem.Methods.MethodsNumber;
 import MainSystem.Object.CellType.CellCannon;
 import MainSystem.Object.CellType.CellMoveable;
-import ManagerSystem.Handlers.HandlerObject.HandlerCell;
-import ManagerSystem.Handlers.HandlerPlayers;
-import ManagerSystem.Handlers.HandlerSystem.HandlerClick;
-import ManagerSystem.Handlers.HandlerSystem.HandlerTick;
-import ManagerSystem.Handlers.HandlerBotLogic.BotLogicGemini;
 import ManagerSystem.Manager.ManagerCell.ManagerAtoms;
 import ManagerSystem.Manager.ManagerCell.ManagerSideCell;
 import Settings.SettingsCell;
@@ -265,6 +260,49 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
         return false;
     }
     
+// Modular Hooks ---------------------------------------------------------------------------------------------
+    
+    /**
+     * Returns the fixed max atoms for this cell type, or -1 to use the
+     * default neighbor-count-based calculation.
+     * Subclasses with fixed capacity override this.
+     */
+    public int getFixedMaxAtoms() {
+        return -1;
+    }
+    
+    /**
+     * Called after construction to initialize type-specific data from map data arrays.
+     * Subclasses override this instead of requiring casts in Main.java.
+     */
+    public void initFromMapData(int mapBitTeleport, int mapBitNoEntry, int mapBitMoveable, int mapBitMirror) {
+        // Default: no-op. Subclasses override as needed.
+    }
+    
+    /**
+     * Called during updateCells() to reset type-specific visual state.
+     * Override in subclasses like CellSpecialPortal, CellSidePortal.
+     */
+    public void resetTypeState() {
+        // Default: no-op
+    }
+    
+    /**
+     * Called during updateCells() to establish type-specific neighbor links
+     * (teleports, mirrors, etc.). Called after all standard side-cell adjacency is computed.
+     */
+    public void updateTypeLinks() {
+        // Default: no-op
+    }
+    
+    /**
+     * Returns the blocked direction for this cell (e.g., NoEntry direction),
+     * or null if no direction is blocked.
+     */
+    public IDDirection getBlockedDirection() {
+        return null;
+    }
+    
 // ManagerAtoms ----------------------------------------------------------------------------------------------
     
     private ManagerAtoms managerAtoms;
@@ -309,6 +347,7 @@ public class Cell extends AbstractObject implements Tickable, Renderable, Clicka
     public void setPop(Player popPlayer){
         this.popPlayer = popPlayer;
         this.pop = true;
+        ParticleSystem.spawnExplosion(getX(), getY(), popPlayer.color, 25);
     }
 
     private boolean simulatePop = false;

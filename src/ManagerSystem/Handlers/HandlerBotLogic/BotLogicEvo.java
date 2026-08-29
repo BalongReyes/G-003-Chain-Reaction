@@ -13,6 +13,18 @@ import java.io.File;
  * BotLogicEvo — The resulting bot from Neural Evolution Training.
  * It does no deep search; it relies purely on the intuitive pattern recognition
  * of its trained Neural Network to instantly evaluate the board and pick a move.
+ * 
+ * Uses 10-channel strategic input encoding matching the Trainer:
+ * Ch 0: My atom fill level
+ * Ch 1: Enemy atom fill level
+ * Ch 2: Pressure (about to explode)
+ * Ch 3: Vacancy (room left)
+ * Ch 4: Threat (adjacent enemy critical cells)
+ * Ch 5: Opportunity (adjacent enemy cells)
+ * Ch 6: Chain potential (adjacent friendly critical cells)
+ * Ch 7: Territory (+1/-1/0)
+ * Ch 8: Cell capacity
+ * Ch 9: Is valid move
  */
 public class BotLogicEvo {
 
@@ -28,12 +40,11 @@ public class BotLogicEvo {
                 cachedBrain = Trainer.loadBrain(Trainer.SAVE_FILE);
                 if (cachedBrain == null) {
                     System.err.println("[BotLogicEvo] Warning: Brain file corrupted! Using random brain.");
-                    cachedBrain = new NeuralNet(new int[]{1156, 768, 512, 289}); // Untrained random brain
+                    cachedBrain = new NeuralNet(new int[]{4624, 1024, 512, 256, 289});
                 }
             } else {
-                // If no trained brain exists yet, fallback to a random brain or basic bot logic
                 System.err.println("[BotLogicEvo] Warning: No trained brain found! Start Trainer first.");
-                cachedBrain = new NeuralNet(new int[]{1156, 768, 512, 289}); // Untrained random brain
+                cachedBrain = new NeuralNet(new int[]{4624, 1024, 512, 256, 289});
             }
         }
         NeuralNet brain = cachedBrain;
@@ -45,8 +56,11 @@ public class BotLogicEvo {
         if (validMoves.length == 0) return null;
         if (validMoves.length == 1) return board.indexToCell[validMoves[0]];
 
-        // 3. Construct Input Vector
-        double[] inputVector = new double[1156];
+        // 3. Construct 10-channel Input Vector (matching Trainer format)
+        boolean[] isValid = new boolean[board.activeCellCount];
+        for (int v : validMoves) isValid[v] = true;
+        
+        double[] inputVector = new double[2890]; // 17*17*10
         int idx = 0;
         int pMask = (1 << botPlayer.ordinal());
 
@@ -55,26 +69,57 @@ public class BotLogicEvo {
                 int cellIdx = board.gridToIndex[x][y];
                 
                 if (cellIdx != -1) {
-                    int mask = board.atomMaskArr[cellIdx];
-                    boolean myAtom = (mask & (1 << botPlayer.ordinal())) != 0;
-                    boolean enemyAtom = (mask & ~(1 << botPlayer.ordinal())) != 0;
+                    int atoms = board.atoms[cellIdx];
+                    int maxA = board.maxAtomsArr[cellIdx];
+                    Player owner = board.owners[cellIdx];
+                    boolean isMine = owner == botPlayer;
+                    boolean isEnemy = owner != null && owner != botPlayer && owner != Player.Dead;
+                    double fillLevel = maxA > 0 ? (double) atoms / maxA : 0;
                     
-                    // Feature 1: 1.0 if strictly owned by me
-                    inputVector[idx++] = myAtom ? 1.0 : 0.0;
+                    // Ch 0: My atom fill level
+                    inputVector[idx++] = isMine ? fillLevel : 0;
                     
-                    // Feature 2: 1.0 if strictly owned by an enemy
-                    inputVector[idx++] = enemyAtom ? 1.0 : 0.0;
+                    // Ch 1: Enemy atom fill level
+                    inputVector[idx++] = isEnemy ? fillLevel : 0;
                     
-                    // Feature 3: Number of atoms currently in the cell
-                    inputVector[idx++] = (double) board.atoms[cellIdx] / 4.0;
+                    // Ch 2: Pressure
+                    inputVector[idx++] = (atoms >= maxA - 1 && atoms > 0) ? 1.0 : 0.0;
                     
-                    // Feature 4: Max atoms (critical mass threshold). Clamped to 5 to prevent exploding gradients from BlackHole cells.
-                    inputVector[idx++] = (double) Math.min(board.maxAtomsArr[cellIdx], 5) / 4.0;
+                    // Ch 3: Vacancy
+                    inputVector[idx++] = maxA > 0 ? 1.0 - fillLevel : 0;
+                    
+                    // Ch 4-6: Threat, Opportunity, Chain potential
+                    int threatCount = 0;
+                    int opportunityCount = 0;
+                    int chainCount = 0;
+                    
+                    for (int adj : board.explosionTargetsArr[cellIdx]) {
+                        Player adjOwner = board.owners[adj];
+                        if (adjOwner != null && adjOwner != botPlayer && adjOwner != Player.Dead) {
+                            opportunityCount++;
+                            if (board.atoms[adj] >= board.maxAtomsArr[adj] - 1) {
+                                threatCount++;
+                            }
+                        }
+                        if (adjOwner == botPlayer && board.atoms[adj] >= board.maxAtomsArr[adj] - 1) {
+                            chainCount++;
+                        }
+                    }
+                    
+                    inputVector[idx++] = threatCount / 8.0;
+                    inputVector[idx++] = opportunityCount / 8.0;
+                    inputVector[idx++] = chainCount / 8.0;
+                    
+                    // Ch 7: Territory
+                    inputVector[idx++] = isMine ? 1.0 : (isEnemy ? -1.0 : 0.0);
+                    
+                    // Ch 8: Cell capacity
+                    inputVector[idx++] = Math.min(maxA, 8) / 8.0;
+                    
+                    // Ch 9: Is valid move
+                    inputVector[idx++] = isValid[cellIdx] ? 1.0 : 0.0;
                 } else {
-                    inputVector[idx++] = 0;
-                    inputVector[idx++] = 0;
-                    inputVector[idx++] = 0;
-                    inputVector[idx++] = 0;
+                    for (int c = 0; c < 10; c++) inputVector[idx++] = 0;
                 }
             }
         }

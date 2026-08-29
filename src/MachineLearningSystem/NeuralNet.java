@@ -5,10 +5,16 @@ import java.util.Random;
 
 /**
  * Pure Java implementation of a Feed-Forward Neural Network.
- * Now features a hardcoded Conv2D layer for 17x17 map spatial processing!
+ * Features two stacked Conv2D layers for deep spatial processing on a 17x17 board,
+ * followed by fully-connected layers for strategic decision making.
+ * 
+ * Architecture: Conv1(10→16, 3x3) → Conv2(16→16, 3x3) → FC(4624→1024→512→289)
+ * 
+ * The two conv layers give a 5x5 effective receptive field, allowing the network
+ * to reason about 2-hop chain reactions, defensive positioning, and attack corridors.
  */
 public class NeuralNet implements Serializable {
-    private static final long serialVersionUID = 1L;
+    private static final long serialVersionUID = 2L;
 
     public final int[] layerSizes;
     public final double[][][] weights; // [layer][neuron][weight]
@@ -17,22 +23,41 @@ public class NeuralNet implements Serializable {
     public transient double[][] lastActivations;
     private transient Random random = new Random();
     
-    public ConvLayer convLayer = new ConvLayer();
+    public ConvLayer conv1;
+    public ConvLayer conv2;
+    
+    // Legacy field kept for deserialization compatibility with old saves.
+    // If an old brain is loaded, it will have this field populated but we will
+    // detect the architecture mismatch and create a new brain anyway.
+    public ConvLayer convLayer = null;
 
+    /**
+     * A parameterizable 2D convolutional layer for 17x17 spatial grids.
+     * Supports variable input and output channel counts.
+     */
     public static class ConvLayer implements Serializable {
-        public double[][][][] weights = new double[8][3][3][4];
-        public double[] biases = new double[8];
-        public transient double[][][] lastInput;
-        public transient double[][][] lastOutput;
+        private static final long serialVersionUID = 2L;
         
-        public ConvLayer() {
+        public final int inputChannels;
+        public final int outputChannels;
+        public double[][][][] weights; // [outCh][3][3][inCh]
+        public double[] biases;        // [outCh]
+        public transient double[][][] lastInput;   // [17][17][inCh]
+        public transient double[][][] lastOutput;  // [17][17][outCh]
+        
+        public ConvLayer(int inputChannels, int outputChannels) {
+            this.inputChannels = inputChannels;
+            this.outputChannels = outputChannels;
+            this.weights = new double[outputChannels][3][3][inputChannels];
+            this.biases = new double[outputChannels];
+            
             Random r = new Random();
-            double stdDev = Math.sqrt(2.0 / (3 * 3 * 4));
-            for (int f = 0; f < 8; f++) {
+            double stdDev = Math.sqrt(2.0 / (3 * 3 * inputChannels));
+            for (int f = 0; f < outputChannels; f++) {
                 biases[f] = 0;
                 for (int ky = 0; ky < 3; ky++) {
                     for (int kx = 0; kx < 3; kx++) {
-                        for (int c = 0; c < 4; c++) {
+                        for (int c = 0; c < inputChannels; c++) {
                             weights[f][ky][kx][c] = r.nextGaussian() * stdDev;
                         }
                     }
@@ -40,36 +65,40 @@ public class NeuralNet implements Serializable {
             }
         }
         
+        /**
+         * Forward pass: unflatten input → convolve with LeakyReLU → flatten output.
+         */
         public double[] forward(double[] flatInput) {
-            lastInput = new double[17][17][4];
+            lastInput = new double[17][17][inputChannels];
             int idx = 0;
             for (int y = 0; y < 17; y++) {
                 for (int x = 0; x < 17; x++) {
-                    for (int c = 0; c < 4; c++) {
+                    for (int c = 0; c < inputChannels; c++) {
                         lastInput[y][x][c] = flatInput[idx++];
                     }
                 }
             }
             
-            lastOutput = new double[17][17][8];
-            double[] flatOutput = new double[2312];
+            lastOutput = new double[17][17][outputChannels];
+            double[] flatOutput = new double[17 * 17 * outputChannels];
             int outIdx = 0;
             
             for (int y = 0; y < 17; y++) {
                 for (int x = 0; x < 17; x++) {
-                    for (int f = 0; f < 8; f++) {
+                    for (int f = 0; f < outputChannels; f++) {
                         double sum = biases[f];
                         for (int ky = -1; ky <= 1; ky++) {
                             for (int kx = -1; kx <= 1; kx++) {
                                 int ny = y + ky;
                                 int nx = x + kx;
                                 if (ny >= 0 && ny < 17 && nx >= 0 && nx < 17) {
-                                    for (int c = 0; c < 4; c++) {
+                                    for (int c = 0; c < inputChannels; c++) {
                                         sum += lastInput[ny][nx][c] * weights[f][ky+1][kx+1][c];
                                     }
                                 }
                             }
                         }
+                        // LeakyReLU activation
                         sum = sum > 0 ? sum : sum * 0.01;
                         lastOutput[y][x][f] = sum;
                         flatOutput[outIdx++] = sum;
@@ -79,12 +108,16 @@ public class NeuralNet implements Serializable {
             return flatOutput;
         }
         
-        public void backward(double[] flatDeltas, double learningRate) {
-            double[][][] deltas = new double[17][17][8];
+        /**
+         * Backward pass: compute gradients and update weights.
+         * Returns the input deltas for chaining to a previous layer.
+         */
+        public double[] backward(double[] flatDeltas, double learningRate) {
+            double[][][] deltas = new double[17][17][outputChannels];
             int idx = 0;
             for (int y = 0; y < 17; y++) {
                 for (int x = 0; x < 17; x++) {
-                    for (int f = 0; f < 8; f++) {
+                    for (int f = 0; f < outputChannels; f++) {
                         double error = flatDeltas[idx++];
                         double derivative = lastOutput[y][x][f] > 0 ? 1.0 : 0.01;
                         deltas[y][x][f] = error * derivative;
@@ -92,12 +125,15 @@ public class NeuralNet implements Serializable {
                 }
             }
             
-            double[][][][] weightGradients = new double[8][3][3][4];
-            double[] biasGradients = new double[8];
+            double[][][][] weightGradients = new double[outputChannels][3][3][inputChannels];
+            double[] biasGradients = new double[outputChannels];
+            
+            // Also compute input deltas for backprop to the previous conv layer
+            double[][][] inputDeltas3D = new double[17][17][inputChannels];
             
             for (int y = 0; y < 17; y++) {
                 for (int x = 0; x < 17; x++) {
-                    for (int f = 0; f < 8; f++) {
+                    for (int f = 0; f < outputChannels; f++) {
                         double d = deltas[y][x][f];
                         biasGradients[f] += d;
                         for (int ky = -1; ky <= 1; ky++) {
@@ -105,8 +141,9 @@ public class NeuralNet implements Serializable {
                                 int ny = y + ky;
                                 int nx = x + kx;
                                 if (ny >= 0 && ny < 17 && nx >= 0 && nx < 17) {
-                                    for (int c = 0; c < 4; c++) {
+                                    for (int c = 0; c < inputChannels; c++) {
                                         weightGradients[f][ky+1][kx+1][c] += d * lastInput[ny][nx][c];
+                                        inputDeltas3D[ny][nx][c] += d * weights[f][ky+1][kx+1][c];
                                     }
                                 }
                             }
@@ -115,7 +152,8 @@ public class NeuralNet implements Serializable {
                 }
             }
             
-            for (int f = 0; f < 8; f++) {
+            // Update weights with gradient clipping
+            for (int f = 0; f < outputChannels; f++) {
                 double newBias = biases[f] - learningRate * biasGradients[f];
                 if (Double.isNaN(newBias)) newBias = 0.0;
                 else if (newBias > 10.0) newBias = 10.0;
@@ -124,7 +162,7 @@ public class NeuralNet implements Serializable {
                 
                 for (int ky = 0; ky < 3; ky++) {
                     for (int kx = 0; kx < 3; kx++) {
-                        for (int c = 0; c < 4; c++) {
+                        for (int c = 0; c < inputChannels; c++) {
                             double newWeight = weights[f][ky][kx][c] - learningRate * weightGradients[f][ky][kx][c];
                             if (Double.isNaN(newWeight)) newWeight = 0.0;
                             else if (newWeight > 10.0) newWeight = 10.0;
@@ -134,15 +172,27 @@ public class NeuralNet implements Serializable {
                     }
                 }
             }
+            
+            // Flatten input deltas for return
+            double[] flatInputDeltas = new double[17 * 17 * inputChannels];
+            int outIdx = 0;
+            for (int y = 0; y < 17; y++) {
+                for (int x = 0; x < 17; x++) {
+                    for (int c = 0; c < inputChannels; c++) {
+                        flatInputDeltas[outIdx++] = inputDeltas3D[y][x][c];
+                    }
+                }
+            }
+            return flatInputDeltas;
         }
         
         public ConvLayer cloneLayer() {
-            ConvLayer copy = new ConvLayer();
-            for (int f = 0; f < 8; f++) {
+            ConvLayer copy = new ConvLayer(inputChannels, outputChannels);
+            for (int f = 0; f < outputChannels; f++) {
                 copy.biases[f] = biases[f];
                 for (int ky = 0; ky < 3; ky++) {
                     for (int kx = 0; kx < 3; kx++) {
-                        for (int c = 0; c < 4; c++) {
+                        for (int c = 0; c < inputChannels; c++) {
                             copy.weights[f][ky][kx][c] = weights[f][ky][kx][c];
                         }
                     }
@@ -172,6 +222,10 @@ public class NeuralNet implements Serializable {
                 }
             }
         }
+        
+        // Initialize both conv layers
+        conv1 = new ConvLayer(10, 16);  // 10 input channels → 16 filters
+        conv2 = new ConvLayer(16, 16);  // 16 → 16 filters (deepens receptive field)
     }
 
     private Random getRandom() {
@@ -180,8 +234,10 @@ public class NeuralNet implements Serializable {
     }
 
     public double[] forward(double[] input) {
-        if (input.length == 1156) {
-            input = convLayer.forward(input);
+        // 10-channel input: 17*17*10 = 2890
+        if (input.length == 2890) {
+            input = conv1.forward(input);   // 2890 → 4624 (17*17*16)
+            input = conv2.forward(input);   // 4624 → 4624 (17*17*16)
         }
         
         if (input.length != layerSizes[0]) {
@@ -218,8 +274,11 @@ public class NeuralNet implements Serializable {
 
     public NeuralNet cloneNet() {
         NeuralNet copy = new NeuralNet(layerSizes.clone());
-        if (this.convLayer != null) {
-            copy.convLayer = this.convLayer.cloneLayer();
+        if (this.conv1 != null) {
+            copy.conv1 = this.conv1.cloneLayer();
+        }
+        if (this.conv2 != null) {
+            copy.conv2 = this.conv2.cloneLayer();
         }
         for (int i = 0; i < weights.length; i++) {
             for (int n = 0; n < weights[i].length; n++) {
@@ -269,6 +328,7 @@ public class NeuralNet implements Serializable {
             }
         }
         
+        // Compute input deltas for backprop through conv layers
         double[] inputDeltas = new double[layerSizes[0]];
         for (int n = 0; n < layerSizes[0]; n++) {
             double error = 0;
@@ -278,10 +338,15 @@ public class NeuralNet implements Serializable {
             inputDeltas[n] = error;
         }
         
-        if (convLayer != null) {
-            convLayer.backward(inputDeltas, learningRate);
+        // Backprop through conv2 then conv1
+        if (conv2 != null && conv2.lastOutput != null) {
+            inputDeltas = conv2.backward(inputDeltas, learningRate);
+        }
+        if (conv1 != null && conv1.lastOutput != null) {
+            conv1.backward(inputDeltas, learningRate);
         }
         
+        // Update FC weights
         for (int i = 0; i < weights.length; i++) {
             double[] prevActivations = lastActivations[i];
             
@@ -298,6 +363,33 @@ public class NeuralNet implements Serializable {
                     else if (newWeight > 10.0) newWeight = 10.0;
                     else if (newWeight < -10.0) newWeight = -10.0;
                     weights[i][n][w] = newWeight;
+                }
+            }
+        }
+    }
+    public void copyWeightsFrom(NeuralNet other) {
+        synchronized (other) {
+            if (other.layerSizes.length != this.layerSizes.length) return;
+            
+            for (int i = 0; i < weights.length; i++) {
+                for (int j = 0; j < weights[i].length; j++) {
+                    System.arraycopy(other.weights[i][j], 0, this.weights[i][j], 0, weights[i][j].length);
+                }
+                System.arraycopy(other.biases[i], 0, this.biases[i], 0, biases[i].length);
+            }
+            
+            copyConvWeights(this.conv1, other.conv1);
+            copyConvWeights(this.conv2, other.conv2);
+        }
+    }
+    
+    private void copyConvWeights(ConvLayer target, ConvLayer source) {
+        if (target == null || source == null) return;
+        System.arraycopy(source.biases, 0, target.biases, 0, target.biases.length);
+        for (int f = 0; f < target.outputChannels; f++) {
+            for (int ky = 0; ky < 3; ky++) {
+                for (int kx = 0; kx < 3; kx++) {
+                    System.arraycopy(source.weights[f][ky][kx], 0, target.weights[f][ky][kx], 0, target.inputChannels);
                 }
             }
         }

@@ -10,15 +10,15 @@ public enum Player {
     // Change a player's BotType here to switch its logic without touching any other
     // file.
     Dead(Color.gray),
-    Player1(new Color(255, 85, 0), "Bot 1 Evo", true, true, BotType.EVO),
-    Player2(new Color(255, 170, 0), "Bot 2 Evo", true, BotType.EVO),
-     Player3(new Color(255, 255, 0), "Bot 3 Evo", true, BotType.EVO),
-     Player4(new Color(170, 255, 0), "Bot 4 Gem3", true, BotType.GEMINI3),
-     Player5(new Color(85, 255, 0), "Bot 5 Evo", true, BotType.EVO),
-     Player6(new Color(0, 255, 85), "Bot 6 Gem3", true, BotType.GEMINI3),
-     Player7(new Color(0, 255, 255), "Bot 7 Evo", true, BotType.EVO),
-     Player8(new Color(0, 85, 255), "Bot 8 Gem3", true, BotType.GEMINI3),
-    Player9(new Color(85, 0, 255), "Bot 9 Gem3", true, BotType.GEMINI3);
+    Player1(new Color(255, 20, 147), "Bot 1 Evo", true, true, BotType.EVO),
+    Player2(new Color(0, 255, 255), "Bot 2 Evo", true, BotType.EVO),
+    Player3(new Color(57, 255, 20), "Bot 3 Evo", true, BotType.EVO),
+    Player4(new Color(255, 255, 51), "Bot 4 Gem3", true, BotType.GEMINI3),
+    Player5(new Color(191, 0, 255), "Bot 5 Evo", true, BotType.EVO),
+    Player6(new Color(255, 103, 0), "Bot 6 Gem3", true, BotType.GEMINI3);
+//     Player7(new Color(0, 255, 127), "Bot 7 Evo", true, BotType.EVO),
+//     Player8(new Color(255, 0, 255), "Bot 8 Gem3", true, BotType.GEMINI3),
+//    Player9(new Color(85, 0, 255), "Bot 9 Gem3", true, BotType.GEMINI3);
     // Player10(new Color(255, 0, 255), "Bot 10 Cla", true, BotType.CLAUDE);
 
     // ===========================================================================================================
@@ -42,7 +42,7 @@ public enum Player {
         this.drawVisualizer = drawVisualizer;
         this.botType = botType;
 
-        if (color == Color.red) {
+        if (Color.red.equals(color)) {
             throw new RuntimeException("Red is not a valid player color");
         }
     }
@@ -106,8 +106,6 @@ public enum Player {
                     dP = currentPlayer;
                     break;
                 }
-                if (forced)
-                    break;
             }
         } while (dP.atoms == 0 || dP == Dead);
 

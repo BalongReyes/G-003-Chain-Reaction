@@ -135,9 +135,9 @@ public class HandlerPlayers{
     private Stack<StatePlayer> playerState = new Stack<>();
     
 
-    private boolean isBotCalculating = false;
-    private boolean botFinishedCalculating = false;
-    private MainSystem.Object.Cell botMoveResult = null;
+    private volatile boolean isBotCalculating = false;
+    private volatile boolean botFinishedCalculating = false;
+    private volatile MainSystem.Object.Cell botMoveResult = null;
 
 // ...........................................................................................................
     

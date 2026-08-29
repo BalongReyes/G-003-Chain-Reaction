@@ -16,78 +16,48 @@ import MainSystem.Object.CellType.CellSpecialPortal;
 import MainSystem.Object.CellType.CellShield;
 import MainSystem.Object.CellType.CellBlackHole;
 
-public enum TypeCellPart{
+public enum TypeCellPart {
 
-    space(),            // 0
-    normal(),           // 1
-    portal(),           // 2
-    special(),          // 3
-    specialPortal(),    // 4
-    sidePortal(),       // 5
-    teleport(),         // 6
-    noEntry(),          // 7
-    moveable(),         // 8
-    shield(),           // 9
-    mirror(),           // 10
-    cannon(),           // 11
-    cross(),            // 12
-    blackHole();        // 13
+    space(CellSpace::new), // 0
+    normal(CellNormal::new), // 1
+    portal(CellPortal::new), // 2
+    special(CellSpecial::new), // 3
+    specialPortal(CellSpecialPortal::new), // 4
+    sidePortal(CellSidePortal::new), // 5
+    teleport(CellTeleport::new), // 6
+    noEntry(CellNoEntry::new), // 7
+    moveable(CellMoveable::new), // 8
+    shield(CellShield::new), // 9
+    mirror(CellMirror::new), // 10
+    cannon(CellCannon::new), // 11
+    cross(CellCross::new), // 12
+    blackHole(CellBlackHole::new); // 13
 
-// ===========================================================================================================
-    
-    public static TypeCellPart getTypeCellPart(int mapbit){
-        for(TypeCellPart tC : values()) if(tC.ordinal() == mapbit){
-            return tC;
-        }
+    // ===========================================================================================================
+
+    @FunctionalInterface
+    public interface CellFactory {
+        Cell create(double x, double y, int rx, int ry);
+    }
+
+    private final CellFactory factory;
+
+    TypeCellPart(CellFactory factory) {
+        this.factory = factory;
+    }
+
+    // ===========================================================================================================
+
+    public static TypeCellPart getTypeCellPart(int mapbit) {
+        for (TypeCellPart tC : values())
+            if (tC.ordinal() == mapbit) {
+                return tC;
+            }
         return space;
     }
-    
-    public static Cell createCell(TypeCellPart mapBit, double x, double y, int rx, int ry){
-        switch(mapBit){
-            case space -> {
-                return new CellSpace(x, y, rx, ry);
-            }
-            case normal -> {
-                return new CellNormal(x, y, rx, ry);
-            }
-            case portal -> {
-                return new CellPortal(x, y, rx, ry);
-            }
-            case special -> {
-                return new CellSpecial(x, y, rx, ry);
-            }
-            case specialPortal -> {
-                return new CellSpecialPortal(x, y, rx, ry);
-            }
-            case sidePortal -> {
-                return new CellSidePortal(x, y, rx, ry);
-            }
-            case teleport -> {
-                return new CellTeleport(x, y, rx, ry);
-            }
-            case noEntry -> {
-                return new CellNoEntry(x, y, rx, ry);
-            }
-            case moveable -> {
-                return new CellMoveable(x, y, rx, ry);
-            }
-            case shield -> {
-                return new CellShield(x, y, rx, ry);
-            }
-            case mirror -> {
-                return new CellMirror(x, y, rx, ry);
-            }
-            case cannon -> {
-                return new CellCannon(x, y, rx, ry);
-            }
-            case cross -> {
-                return new CellCross(x, y, rx, ry);
-            }
-            case blackHole -> {
-                return new CellBlackHole(x, y, rx, ry);
-            }
-        }
-        return null;
+
+    public static Cell createCell(TypeCellPart mapBit, double x, double y, int rx, int ry) {
+        return mapBit.factory.create(x, y, rx, ry);
     }
 
 }

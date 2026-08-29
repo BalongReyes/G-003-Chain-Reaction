@@ -43,6 +43,8 @@ public class FastTrainingBoard {
     // 2D lookup table to convert physical X,Y coordinate to the internal array index
     public int[][] gridToIndex;
     
+    public boolean aggressivePersonality = true; // NEW: Train aggressive AI by default
+    
     public FastTrainingBoard(Main main) {
         hasShields = false;
         hasMoveable = false;
@@ -179,6 +181,7 @@ public class FastTrainingBoard {
         this.isShieldArr         = other.isShieldArr;
         this.hasShields          = other.hasShields;
         this.hasMoveable         = other.hasMoveable;
+        this.aggressivePersonality = other.aggressivePersonality;
         this.mirrorPartnerIndices = other.mirrorPartnerIndices;
 
         this.gridToIndex = new int[17][17];
@@ -378,7 +381,13 @@ public class FastTrainingBoard {
             atomMaskArr[current] = 0;
             setCellOwner(current, null);
 
-            for (int adj : explosionTargetsArr[current]) {
+            for (int baseAdj : explosionTargetsArr[current]) {
+                int[] mirr = mirrorPartnerIndices[baseAdj];
+                int[] targetsToUpdate = new int[1 + mirr.length];
+                targetsToUpdate[0] = baseAdj;
+                if (mirr.length > 0) System.arraycopy(mirr, 0, targetsToUpdate, 1, mirr.length);
+
+                for (int adj : targetsToUpdate) {
                 if (isShieldArr != null && isShieldArr[adj]) {
                     if (shieldOwnerArr[adj] == null) {
                         shieldOwnerArr[adj] = popPlayer;
@@ -413,8 +422,11 @@ public class FastTrainingBoard {
                 } else if (vAtoms == maxAtomsArr[adj] - 1) {
                     atoms[adj]++;
                     if (hasMine) {
-                        if (adjOwner != null && adjOwner != popPlayer && adjOwner != TrainingPlayer.Dead)
-                            score += 100 + vAtoms * 25; // Massive reward for capturing enemy atoms!
+                        if (adjOwner != null && adjOwner != popPlayer && adjOwner != TrainingPlayer.Dead) {
+                            double captureReward = 100 + vAtoms * 25;
+                            if (aggressivePersonality) captureReward *= 2.5;
+                            score += captureReward; 
+                        }
                         atomMaskArr[adj] = (1 << popPlayer.ordinal());
                         setCellOwner(adj, popPlayer);
                         if (tail >= explodeQueue.length) {
@@ -432,8 +444,9 @@ public class FastTrainingBoard {
                     }
                 } else {
                     atoms[adj]++;
-                    atomMaskArr[adj] = (1 << popPlayer.ordinal());
-                    setCellOwner(adj, popPlayer);
+                    atomMaskArr[adj] |= (1 << popPlayer.ordinal());
+                    if (owners[adj] == null) setCellOwner(adj, popPlayer);
+                }
                 }
             }
 

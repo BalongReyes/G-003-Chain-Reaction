@@ -17,6 +17,11 @@ public class CellSidePortal extends Cell{
         super(x, y, rx, ry);
         cellPart = TypeCellPart.sidePortal;
     }
+
+    @Override
+    public void resetTypeState() {
+        resetHighlightSidePortal();
+    }
     
 // Renderable ================================================================================================
     

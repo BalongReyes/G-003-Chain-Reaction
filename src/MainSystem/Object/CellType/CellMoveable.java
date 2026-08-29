@@ -24,6 +24,11 @@ public class CellMoveable extends Cell{
         
         cellPart = TypeCellPart.moveable;
     }
+
+    @Override
+    public void initFromMapData(int mapBitTeleport, int mapBitNoEntry, int mapBitMoveable, int mapBitMirror) {
+        if(mapBitMoveable >= 0) setMoveable(mapBitMoveable);
+    }
     
 // ManagerMoveable ===========================================================================================
     

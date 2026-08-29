@@ -14,6 +14,11 @@ public class CellSpecial extends Cell{
         cellPart = TypeCellPart.special;
     }
 
+    @Override
+    public int getFixedMaxAtoms() {
+        return 1;
+    }
+
 // Renderable ================================================================================================
     
 // Layer 2 ---------------------------------------------------------------------------------------------------

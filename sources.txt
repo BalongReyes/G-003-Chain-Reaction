@@ -45,6 +45,8 @@ D:\Java\G-003-Chain-Reaction\src\MainSystem\Main\Window.java
 D:\Java\G-003-Chain-Reaction\src\MainSystem\Methods\MethodsColor.java
 D:\Java\G-003-Chain-Reaction\src\MainSystem\Methods\MethodsNumber.java
 D:\Java\G-003-Chain-Reaction\src\MainSystem\Object\Cell.java
+D:\Java\G-003-Chain-Reaction\src\MainSystem\Object\Particle.java
+D:\Java\G-003-Chain-Reaction\src\MainSystem\Object\ParticleSystem.java
 D:\Java\G-003-Chain-Reaction\src\MainSystem\Object\PlayerIndicate.java
 D:\Java\G-003-Chain-Reaction\src\MainSystem\Object\CellType\CellBlackHole.java
 D:\Java\G-003-Chain-Reaction\src\MainSystem\Object\CellType\CellCannon.java

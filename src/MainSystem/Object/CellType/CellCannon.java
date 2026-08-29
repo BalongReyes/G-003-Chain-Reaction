@@ -19,6 +19,11 @@ public class CellCannon extends Cell{
         super(x, y, rx, ry);
         cellPart = TypeCellPart.cannon;
     }
+
+    @Override
+    public int getFixedMaxAtoms() {
+        return 3;
+    }
     
 // Main Methods ==============================================================================================
 

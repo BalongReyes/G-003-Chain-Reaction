@@ -358,7 +358,13 @@ public class FastSimulationBoard {
             atomMaskArr[current] = 0;
             setCellOwner(current, null);
 
-            for (int adj : explosionTargetsArr[current]) {
+            for (int baseAdj : explosionTargetsArr[current]) {
+                int[] mirr = mirrorPartnerIndices[baseAdj];
+                int[] targetsToUpdate = new int[1 + mirr.length];
+                targetsToUpdate[0] = baseAdj;
+                if (mirr.length > 0) System.arraycopy(mirr, 0, targetsToUpdate, 1, mirr.length);
+
+                for (int adj : targetsToUpdate) {
                 if (isShieldArr != null && isShieldArr[adj]) {
                     if (shieldOwnerArr[adj] == null) {
                         shieldOwnerArr[adj] = popPlayer;
@@ -412,8 +418,9 @@ public class FastSimulationBoard {
                     }
                 } else {
                     atoms[adj]++;
-                    atomMaskArr[adj] = (1 << popPlayer.ordinal());
-                    setCellOwner(adj, popPlayer);
+                    atomMaskArr[adj] |= (1 << popPlayer.ordinal());
+                    if (owners[adj] == null) setCellOwner(adj, popPlayer);
+                }
                 }
             }
 

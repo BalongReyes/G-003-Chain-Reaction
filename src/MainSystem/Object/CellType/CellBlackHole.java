@@ -18,6 +18,11 @@ public class CellBlackHole extends Cell {
     }
 
     @Override
+    public int getFixedMaxAtoms() {
+        return 6;
+    }
+
+    @Override
     public void renderLayer2(Graphics2D g) {
         if (isCellSpace())
             return;

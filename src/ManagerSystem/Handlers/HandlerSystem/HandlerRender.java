@@ -73,6 +73,7 @@ public class HandlerRender{
                 if(showRenderLayer == 0 || showRenderLayer == 5) for(Renderable r : getArray()){
                     if(r.isRenderReady()) r.renderLayer5(g);
                 }
+                MainSystem.Object.ParticleSystem.render(g);
             }catch(Exception var2){
                 Console.out("\nRender Error:", true);
                 Console.out(var2.getMessage(), true);

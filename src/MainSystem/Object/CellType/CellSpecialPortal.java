@@ -22,6 +22,11 @@ public class CellSpecialPortal extends Cell{
         cellPart = TypeCellPart.specialPortal;
     }
 
+    @Override
+    public void resetTypeState() {
+        resetSpecialPortalUnderground();
+    }
+
 // Tickable ==================================================================================================
 
     private int animationTick1 = 0;
