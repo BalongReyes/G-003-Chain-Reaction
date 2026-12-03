@@ -5,14 +5,14 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Prioritized Experience Replay Buffer for Deep Q-Learning.
+ * Prioritized Experience Replay Buffer with Sum Tree for O(log n) sampling.
  * 
- * Experiences with higher TD-error (where the network was most wrong)
- * are sampled more frequently, focusing training on critical moments
- * like captures, near-deaths, and chain reactions.
+ * The Sum Tree stores priorities in a binary tree where each parent node
+ * holds the sum of its children. This allows proportional priority sampling
+ * in O(log n) instead of the previous O(n) linear scan.
  * 
- * Uses proportional priority sampling with importance-sampling weights
- * to correct for the sampling bias.
+ * Capacity increased to 200k for more diverse training experiences across
+ * the longer episode histories of 8-player games.
  */
 public class ReplayBuffer {
     
@@ -22,7 +22,6 @@ public class ReplayBuffer {
         public final double reward;
         public final double[] nextState;
         public final boolean done;
-        public double priority;
 
         public Experience(double[] state, int actionIndex, double reward, double[] nextState, boolean done) {
             this.state = state.clone();
@@ -34,7 +33,6 @@ public class ReplayBuffer {
                 this.nextState = null;
             }
             this.done = done;
-            this.priority = 1.0; // Default max priority so new experiences are sampled
         }
     }
     
@@ -55,83 +53,135 @@ public class ReplayBuffer {
         }
     }
 
+    // --- Sum Tree ---
+    // The tree array has (2 * capacity - 1) nodes.
+    // Leaves are at indices [capacity-1, 2*capacity-2].
+    // Internal nodes store the sum of their children.
     private final int capacity;
-    private final List<Experience> buffer;
-    private int ptr = 0;
+    private final double[] tree;       // Sum tree for priorities
+    private final Experience[] data;   // Leaf data storage
+    private int ptr = 0;               // Circular write pointer
+    private int currentSize = 0;
     private final Random random = new Random();
     
     // PER hyperparameters
-    private static final double PRIORITY_EPSILON = 0.01;  // Small constant to avoid zero priority
-    private static final double PRIORITY_ALPHA = 0.6;     // How much prioritization (0 = uniform, 1 = full priority)
-    private double beta = 0.4;                            // Importance-sampling correction (anneals to 1.0)
-    private static final double BETA_INCREMENT = 0.0001;  // Anneal speed
-    private double maxPriority = 1.0;                     // Track max for new experiences
+    private static final double PRIORITY_EPSILON = 0.01;
+    private static final double PRIORITY_ALPHA = 0.6;
+    private double beta = 0.4;
+    private static final double BETA_INCREMENT = 0.0001;
+    private double maxPriority = 1.0;
 
     public ReplayBuffer(int capacity) {
-        this.capacity = capacity;
-        this.buffer = new ArrayList<>(capacity);
+        // Round up to next power of 2 for a clean binary tree
+        int cap = 1;
+        while (cap < capacity) cap <<= 1;
+        this.capacity = cap;
+        this.tree = new double[2 * cap - 1];
+        this.data = new Experience[cap];
     }
 
-    public synchronized void add(double[] state, int actionIndex, double reward, double[] nextState, boolean done) {
-        Experience exp = new Experience(state, actionIndex, reward, nextState, done);
-        exp.priority = maxPriority; // New experiences get max priority
-        
-        if (buffer.size() < capacity) {
-            buffer.add(exp);
-        } else {
-            buffer.set(ptr, exp);
-            ptr = (ptr + 1) % capacity;
+    /**
+     * Update a leaf's priority and propagate the change up the tree.
+     */
+    private void updateTree(int leafIndex, double priority) {
+        int treeIndex = leafIndex + capacity - 1;
+        double change = priority - tree[treeIndex];
+        tree[treeIndex] = priority;
+        while (treeIndex > 0) {
+            treeIndex = (treeIndex - 1) / 2;
+            tree[treeIndex] += change;
         }
     }
 
     /**
-     * Sample a batch with proportional priority sampling.
-     * Returns PrioritizedSample objects containing the experience,
-     * its buffer index (for updatePriority), and the IS weight.
+     * Retrieve the leaf index for a given cumulative priority value.
+     * Walks down the tree from root, choosing left or right child.
+     */
+    private int retrieveLeaf(double value) {
+        int idx = 0; // Start at root
+        while (true) {
+            int left = 2 * idx + 1;
+            int right = 2 * idx + 2;
+            if (left >= tree.length) {
+                // Reached a leaf
+                return idx - (capacity - 1);
+            }
+            if (value <= tree[left] || right >= tree.length) {
+                idx = left;
+            } else {
+                value -= tree[left];
+                idx = right;
+            }
+        }
+    }
+
+    /**
+     * Total priority sum (root of the tree).
+     */
+    private double totalPriority() {
+        return tree[0];
+    }
+
+    public synchronized void add(double[] state, int actionIndex, double reward, double[] nextState, boolean done) {
+        Experience exp = new Experience(state, actionIndex, reward, nextState, done);
+        double priority = Math.pow(maxPriority + PRIORITY_EPSILON, PRIORITY_ALPHA);
+        
+        data[ptr] = exp;
+        updateTree(ptr, priority);
+        
+        ptr = (ptr + 1) % capacity;
+        if (currentSize < capacity) currentSize++;
+    }
+
+    /**
+     * Sample a batch with proportional priority sampling using the Sum Tree.
+     * O(batchSize * log(capacity)) instead of the old O(batchSize * bufferSize).
      */
     public synchronized List<PrioritizedSample> samplePrioritized(int batchSize) {
         List<PrioritizedSample> batch = new ArrayList<>(batchSize);
-        if (buffer.isEmpty()) return batch;
+        if (currentSize == 0) return batch;
         
-        int limit = Math.min(batchSize, buffer.size());
-        
-        // Compute priority sum for probability calculation
-        double totalPriority = 0;
-        for (Experience exp : buffer) {
-            totalPriority += Math.pow(exp.priority + PRIORITY_EPSILON, PRIORITY_ALPHA);
-        }
+        int limit = Math.min(batchSize, currentSize);
         
         // Anneal beta towards 1.0
         beta = Math.min(1.0, beta + BETA_INCREMENT);
         
-        double maxWeight = 0;
+        double total = totalPriority();
+        if (total <= 0) total = 1.0; // Safety
         
-        // First pass: find max weight for normalization
-        for (Experience exp : buffer) {
-            double prob = Math.pow(exp.priority + PRIORITY_EPSILON, PRIORITY_ALPHA) / totalPriority;
-            double weight = Math.pow(buffer.size() * prob, -beta);
-            if (weight > maxWeight) maxWeight = weight;
+        // Compute min probability for IS weight normalization
+        // We need min_priority across all stored experiences
+        double minPriority = Double.MAX_VALUE;
+        for (int i = 0; i < currentSize; i++) {
+            int treeIdx = i + capacity - 1;
+            if (tree[treeIdx] > 0 && tree[treeIdx] < minPriority) {
+                minPriority = tree[treeIdx];
+            }
         }
+        if (minPriority <= 0 || minPriority == Double.MAX_VALUE) minPriority = PRIORITY_EPSILON;
+        double minProb = minPriority / total;
+        double maxWeight = Math.pow(currentSize * minProb, -beta);
         
-        // Sample proportional to priority
+        // Stratified sampling: divide the total priority range into batchSize segments
+        double segment = total / limit;
+        
         for (int i = 0; i < limit; i++) {
-            double target = random.nextDouble() * totalPriority;
-            double cumulative = 0;
-            int chosenIdx = 0;
+            double low = segment * i;
+            double high = segment * (i + 1);
+            double value = low + random.nextDouble() * (high - low);
             
-            for (int j = 0; j < buffer.size(); j++) {
-                cumulative += Math.pow(buffer.get(j).priority + PRIORITY_EPSILON, PRIORITY_ALPHA);
-                if (cumulative >= target) {
-                    chosenIdx = j;
-                    break;
-                }
+            int leafIdx = retrieveLeaf(value);
+            
+            // Safety bounds check
+            if (leafIdx < 0 || leafIdx >= currentSize || data[leafIdx] == null) {
+                leafIdx = random.nextInt(currentSize);
             }
             
-            Experience exp = buffer.get(chosenIdx);
-            double prob = Math.pow(exp.priority + PRIORITY_EPSILON, PRIORITY_ALPHA) / totalPriority;
-            double isWeight = Math.pow(buffer.size() * prob, -beta) / maxWeight;
+            double prob = tree[leafIdx + capacity - 1] / total;
+            if (prob <= 0) prob = PRIORITY_EPSILON / total;
+            double isWeight = Math.pow(currentSize * prob, -beta) / maxWeight;
             
-            batch.add(new PrioritizedSample(exp, chosenIdx, isWeight));
+            batch.add(new PrioritizedSample(data[leafIdx], leafIdx, isWeight));
         }
         
         return batch;
@@ -139,13 +189,14 @@ public class ReplayBuffer {
     
     /**
      * Update the priority of an experience after computing its TD-error.
-     * Call this after each training step with |TD-error| as the new priority.
      */
     public synchronized void updatePriority(int bufferIndex, double tdError) {
-        if (bufferIndex >= 0 && bufferIndex < buffer.size()) {
-            double newPriority = Math.abs(tdError) + PRIORITY_EPSILON;
-            buffer.get(bufferIndex).priority = newPriority;
-            if (newPriority > maxPriority) maxPriority = newPriority;
+        if (bufferIndex >= 0 && bufferIndex < currentSize) {
+            double newPriority = Math.pow(Math.abs(tdError) + PRIORITY_EPSILON, PRIORITY_ALPHA);
+            updateTree(bufferIndex, newPriority);
+            if (Math.abs(tdError) + PRIORITY_EPSILON > maxPriority) {
+                maxPriority = Math.abs(tdError) + PRIORITY_EPSILON;
+            }
         }
     }
 
@@ -154,16 +205,16 @@ public class ReplayBuffer {
      */
     public List<Experience> sample(int batchSize) {
         List<Experience> batch = new ArrayList<>(batchSize);
-        if (buffer.isEmpty()) return batch;
+        if (currentSize == 0) return batch;
         
-        int limit = Math.min(batchSize, buffer.size());
+        int limit = Math.min(batchSize, currentSize);
         for (int i = 0; i < limit; i++) {
-            batch.add(buffer.get(random.nextInt(buffer.size())));
+            batch.add(data[random.nextInt(currentSize)]);
         }
         return batch;
     }
 
     public int size() {
-        return buffer.size();
+        return currentSize;
     }
 }

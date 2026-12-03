@@ -43,7 +43,10 @@ public class FastTrainingBoard {
     // 2D lookup table to convert physical X,Y coordinate to the internal array index
     public int[][] gridToIndex;
     
-    public boolean aggressivePersonality = true; // NEW: Train aggressive AI by default
+    
+    // Personality flag removed — the Trainer's reward shaping handles strategy signals.
+    // Keeping the field for deserialization compatibility but it is no longer used.
+    public boolean aggressivePersonality = false;
     
     public FastTrainingBoard(Main main) {
         hasShields = false;
@@ -424,7 +427,7 @@ public class FastTrainingBoard {
                     if (hasMine) {
                         if (adjOwner != null && adjOwner != popPlayer && adjOwner != TrainingPlayer.Dead) {
                             double captureReward = 100 + vAtoms * 25;
-                            if (aggressivePersonality) captureReward *= 2.5;
+                            // No personality multiplier — let the Trainer shape strategy
                             score += captureReward; 
                         }
                         atomMaskArr[adj] = (1 << popPlayer.ordinal());

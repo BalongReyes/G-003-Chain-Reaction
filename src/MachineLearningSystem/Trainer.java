@@ -6,15 +6,18 @@ import java.io.*;
 import java.util.List;
 
 /**
- * Deep Q-Learning Trainer for Evo with:
+ * Deep Q-Learning Trainer v3 for Evo with:
  * - 10-channel strategic input encoding (threat/opportunity/chain/territory)
  * - Double DQN (eliminates Q-value overestimation)
- * - Prioritized Experience Replay (focuses on critical moments)
+ * - Prioritized Experience Replay with Sum Tree (O(log n) sampling)
  * - 3-step returns (faster reward propagation)
  * - Boltzmann softmax exploration (smarter than epsilon-greedy)
  * - Cosine LR annealing (stable late-stage training)
- * - Curriculum training (1v1 → 1v3 → 1v7)
- * - Balanced strategic reward shaping (attack, defense, territory)
+ * - Curriculum training (1v1 → 1v2 vs Gemini3)
+ * - Normalized reward shaping [-1, +1] (stable Q-values)
+ * - Win-rate based best brain selection (consistency over luck)
+ * - Polyak soft target updates (smooth target network evolution)
+ * - Fixed stale activations bug (backwardWithState)
  */
 public class Trainer extends Thread {
     public static final String SAVE_FILE = "evo_best_brain.dat";
@@ -51,29 +54,54 @@ public class Trainer extends Thread {
         }
     }
 
+    /**
+     * Compute the rolling win rate over the last N games.
+     */
+    private double computeRollingWinRate(int window) {
+        synchronized (winHistory) {
+            if (winHistory.isEmpty()) return 0.0;
+            int count = Math.min(window, winHistory.size());
+            int wins = 0;
+            for (int i = winHistory.size() - count; i < winHistory.size(); i++) {
+                if (winHistory.get(i)) wins++;
+            }
+            return (double) wins / count;
+        }
+    }
+
     private volatile double epsilon = 1.0;
-    private final double epsilonDecayPerEpisode = 0.999; // Decay per episode, not per batch
     private final double epsilonMin = 0.03;
     private final double gamma = 0.99;
     private final int batchSize = 64;
     private final int nSteps = 3; // N-step returns for faster reward propagation
 
     // Cosine annealing learning rate
-    private final double lrMax = 0.001;
+    private final double lrMax = 0.0005;  // Reduced from 0.001 for stability with normalized rewards
     private final double lrMin = 0.00005;
-    private volatile double currentLR = 0.001;
+    private volatile double currentLR = 0.0005;
 
     // Boltzmann exploration temperature
     private volatile double temperature = 2.0;
-    private final double temperatureDecay = 0.999;
     private final double temperatureMin = 0.1;
+
+    // Polyak soft update rate for target network
+    private static final double TAU = 0.005;
+
+    // === Self-Play Graduation System ===
+    // Phase 1: Train against Gemini3 until win rate >= 80%
+    // Phase 2: Graduate to self-play (bestBrain vs brain)
+    // Safety net: if self-play win rate drops below 55%, fall back to Gemini3
+    private static final double SELF_PLAY_GRADUATION_WR = 0.80;
+    private static final double SELF_PLAY_FALLBACK_WR = 0.55;
+    public volatile boolean selfPlayMode = false;
 
     public volatile boolean isRunning = true;
     private BrainVisualizerUI visualizer;
 
     public final java.util.concurrent.atomic.AtomicInteger totalEpisodesPlayed = new java.util.concurrent.atomic.AtomicInteger(
             0);
-    private double currentBestReward = -Double.MAX_VALUE;
+    private double bestWinRate = 0.0;  // Best brain selected by win rate, not raw reward
+    private double currentBestReward = -Double.MAX_VALUE; // Keep for UI display
     private final Object rewardLock = new Object();
 
     public Trainer(Main main) {
@@ -81,26 +109,37 @@ public class Trainer extends Thread {
         this.visualizer = new BrainVisualizerUI(this);
         this.visualizer.setVisible(true);
 
-        this.replayBuffer = new ReplayBuffer(250000); // 250k experiences for richer signal diversity
+        this.replayBuffer = new ReplayBuffer(200000); // 200k experiences for diverse training
 
         File fLast = new File(LAST_SAVE_FILE);
         File fBest = new File(SAVE_FILE);
 
+        // Load best brain separately (used for self-play opponents)
         if (fBest.exists()) {
-            TrainerState bestState = loadTrainerState(SAVE_FILE);
-            currentBestReward = bestState.bestReward;
+            bestBrain = loadBrain(SAVE_FILE);
+            if (bestBrain == null) bestBrain = new NeuralNet(architecture);
         }
 
         if (fLast.exists()) {
             brain = loadBrain(LAST_SAVE_FILE);
+            if (brain == null) {
+                brain = new NeuralNet(architecture);
+            }
+            // Restore ALL training state: episodes, epsilon, temperature, selfPlayMode, winHistory, etc.
             TrainerState lastState = loadTrainerState(LAST_SAVE_FILE);
-            totalEpisodesPlayed.set(lastState.episodes);
+            restoreFromState(lastState);
+            
+            String phase = getCurriculumPhase(totalEpisodesPlayed.get());
             if (visualizer != null)
-                visualizer.updateStatus("Loaded saved brain (Ep " + lastState.episodes + ")");
+                visualizer.updateStatus(String.format(
+                    "Resumed [%s] Ep %,d | ε=%.4f | T=%.3f | WR=%.0f%%",
+                    phase, totalEpisodesPlayed.get(), epsilon, temperature,
+                    computeRollingWinRate(100) * 100));
         } else if (fBest.exists()) {
             brain = loadBrain(SAVE_FILE);
+            if (brain == null) brain = new NeuralNet(architecture);
             TrainerState bestState = loadTrainerState(SAVE_FILE);
-            totalEpisodesPlayed.set(bestState.episodes);
+            restoreFromState(bestState);
             if (visualizer != null)
                 visualizer.updateStatus("Loaded best brain fallback (Ep " + bestState.episodes + ")");
         } else {
@@ -109,7 +148,7 @@ public class Trainer extends Thread {
                 visualizer.updateStatus("Created new brain");
         }
         targetBrain = brain.cloneNet();
-        bestBrain = brain.cloneNet();
+        if (bestBrain == null) bestBrain = brain.cloneNet();
     }
 
     public void stopTraining() {
@@ -136,6 +175,7 @@ public class Trainer extends Thread {
         public boolean isRunning = true;
         private final Main mainRef;
         private NeuralNet localBrain;
+        private NeuralNet localBestBrain;
         public final int id;
         public int localEpisodes = 0;
         public double lastReward = 0;
@@ -146,6 +186,10 @@ public class Trainer extends Thread {
             this.mainRef = main;
             this.localBrain = new NeuralNet(architecture);
             this.localBrain.copyWeightsFrom(brain);
+            this.localBestBrain = new NeuralNet(architecture);
+            if (bestBrain != null) {
+                this.localBestBrain.copyWeightsFrom(bestBrain);
+            }
         }
 
         @Override
@@ -154,26 +198,65 @@ public class Trainer extends Thread {
             while (isRunning && Trainer.this.isRunning) {
                 if (localEpisodes % 10 == 0) {
                     localBrain.copyWeightsFrom(brain);
+                    if (bestBrain != null) {
+                        localBestBrain.copyWeightsFrom(bestBrain);
+                    }
                 }
                 boolean visualize = (this.getName().endsWith("-0")) && (localEpisodes % 5 == 0);
-                double reward = playEpisode(baseBoard, visualize, localEpisodes, localBrain);
+                double reward = playEpisode(baseBoard, visualize, localEpisodes, localBrain, localBestBrain);
 
                 int globalEp = totalEpisodesPlayed.incrementAndGet();
 
+                // Win-rate based best brain selection (replaces raw reward comparison)
+                if (globalEp > 200 && globalEp % 50 == 0) { // Check every 50 episodes
+                    double winRate = computeRollingWinRate(100);
+                    synchronized (rewardLock) {
+                        if (winRate > bestWinRate) {
+                            bestWinRate = winRate;
+                            synchronized (bestBrain) {
+                                bestBrain.copyWeightsFrom(brain); // Save the shared brain
+                                saveBrain(bestBrain, SAVE_FILE);
+                                saveTrainerState(globalEp, bestWinRate, SAVE_FILE);
+                            }
+                            if (visualizer != null) {
+                                final double wr = winRate;
+                                javax.swing.SwingUtilities.invokeLater(() -> {
+                                    visualizer.showBestSavedNotification(
+                                        String.format("Ep %,d | WR %.1f%%", globalEp, wr * 100));
+                                });
+                            }
+                        }
+
+                        // === Self-Play Graduation ===
+                        if (!selfPlayMode && winRate >= SELF_PLAY_GRADUATION_WR) {
+                            selfPlayMode = true;
+                            bestWinRate = 0.0; // Reset so self-play has its own best tracking
+                            if (visualizer != null) {
+                                javax.swing.SwingUtilities.invokeLater(() -> {
+                                    visualizer.updateStatus("★ GRADUATED TO SELF-PLAY! WR " + 
+                                        String.format("%.0f%%", winRate * 100) + " vs Gemini3 ★");
+                                });
+                            }
+                        }
+
+                        // === Self-Play Safety Net ===
+                        // If win rate drops too low during self-play, fall back to Gemini3
+                        if (selfPlayMode && winRate < SELF_PLAY_FALLBACK_WR && globalEp > 500) {
+                            selfPlayMode = false;
+                            if (visualizer != null) {
+                                javax.swing.SwingUtilities.invokeLater(() -> {
+                                    visualizer.updateStatus("⚠ Self-play regression! Falling back to Gemini3 (WR " +
+                                        String.format("%.0f%%", winRate * 100) + ")");
+                                });
+                            }
+                        }
+                    }
+                }
+
+                // Track max reward for UI display only
                 synchronized (rewardLock) {
                     if (reward > currentBestReward) {
                         currentBestReward = reward;
-                        // Found new empirical best: publish local weights to bestBrain
-                        synchronized (bestBrain) {
-                            bestBrain.copyWeightsFrom(localBrain);
-                            saveBrain(bestBrain, SAVE_FILE);
-                            saveTrainerState(globalEp, reward, SAVE_FILE);
-                        }
-                        if (visualizer != null) {
-                            javax.swing.SwingUtilities.invokeLater(() -> {
-                                visualizer.showBestSavedNotification(String.format("%,d", globalEp));
-                            });
-                        }
                     }
                 }
 
@@ -186,16 +269,7 @@ public class Trainer extends Thread {
                     visualizer.addRewardToGraph(reward);
                 }
 
-                // Decay exploration per episode (all workers share these volatile fields)
-                if (epsilon > epsilonMin) {
-                    epsilon = Math.max(epsilonMin, epsilon * epsilonDecayPerEpisode);
-                }
-                if (temperature > temperatureMin) {
-                    temperature = Math.max(temperatureMin, temperature * temperatureDecay);
-                }
-                // Cosine annealing LR based on global episode count
-                double progress = Math.min(1.0, (double) globalEp / maxEpisodes);
-                currentLR = lrMin + 0.5 * (lrMax - lrMin) * (1.0 + Math.cos(Math.PI * progress));
+                // NOTE: Exploration decay moved to main thread to prevent 8x faster decay
             }
         }
     }
@@ -203,7 +277,7 @@ public class Trainer extends Thread {
     @Override
     public void run() {
         if (visualizer != null)
-            visualizer.updateStatus("Starting Async Deep Q-Learning v2...");
+            visualizer.updateStatus("Starting Async Deep Q-Learning v3...");
 
         int numWorkers = Runtime.getRuntime().availableProcessors();
         if (numWorkers < 2)
@@ -220,6 +294,7 @@ public class Trainer extends Thread {
         long lastSaveTime = System.currentTimeMillis();
         long lastUITime = System.currentTimeMillis();
         int totalBatches = 0;
+        int lastDecayEpisode = 0; // Track when we last decayed exploration
 
         while (isRunning) {
             if (replayBuffer.size() >= batchSize) {
@@ -233,26 +308,45 @@ public class Trainer extends Thread {
             }
 
             long now = System.currentTimeMillis();
+            int globalEp = totalEpisodesPlayed.get();
+
+            // === Exploration Decay: per global episode, NOT per worker ===
+            // This runs in the main thread so it decays at the correct rate
+            if (globalEp > lastDecayEpisode) {
+                int episodeDelta = globalEp - lastDecayEpisode;
+                lastDecayEpisode = globalEp;
+                for (int i = 0; i < episodeDelta; i++) {
+                    if (epsilon > epsilonMin) {
+                        epsilon = Math.max(epsilonMin, epsilon * 0.9995);
+                    }
+                    if (temperature > temperatureMin) {
+                        temperature = Math.max(temperatureMin, temperature * 0.9995);
+                    }
+                }
+                // Cosine annealing LR based on global episode count
+                double progress = Math.min(1.0, (double) globalEp / maxEpisodes);
+                currentLR = lrMin + 0.5 * (lrMax - lrMin) * (1.0 + Math.cos(Math.PI * progress));
+            }
 
             if (now - lastSaveTime > 15000) { // Every 15 seconds
-                targetBrain.copyWeightsFrom(brain);
+                // Soft update target network (Polyak averaging)
+                targetBrain.softUpdateFrom(brain, TAU);
 
                 if (visualizer != null) {
-                    final int savedEp = totalEpisodesPlayed.get();
+                    final int savedEp = globalEp;
                     javax.swing.SwingUtilities.invokeLater(() -> {
                         visualizer.updateStatus("Saving Last Brain...");
                         visualizer.showNotification(String.format("%,d", savedEp));
                     });
                 }
-                saveBrain(targetBrain, LAST_SAVE_FILE);
-                saveTrainerState(totalEpisodesPlayed.get(), currentBestReward, LAST_SAVE_FILE);
+                saveBrain(brain, LAST_SAVE_FILE);
+                saveFullTrainerState(LAST_SAVE_FILE);
                 lastSaveTime = now;
             }
 
-            // Periodic target-network update by batches as well (stable schedule)
-            final int TARGET_UPDATE_BATCHES = 100;
-            if (totalBatches > 0 && totalBatches % TARGET_UPDATE_BATCHES == 0) {
-                targetBrain.copyWeightsFrom(brain);
+            // Continuous soft target updates every 10 batches
+            if (totalBatches > 0 && totalBatches % 10 == 0) {
+                targetBrain.softUpdateFrom(brain, TAU);
             }
 
             if (now - lastUITime > 500) { // Twice a second
@@ -263,26 +357,29 @@ public class Trainer extends Thread {
                     final double temp = temperature;
                     final double lr = currentLR;
                     final int nw = numWorkers;
-                    final int globalEp = totalEpisodesPlayed.get();
+                    final int gEp = globalEp;
 
                     final double bestR;
                     synchronized (rewardLock) {
                         bestR = currentBestReward;
                     }
+                    final double winRate = computeRollingWinRate(100);
 
                     final List<WorkerStats> statsList = new java.util.ArrayList<>();
                     for (WorkerThread w : workers) {
                         statsList.add(new WorkerStats(w.id, w.localEpisodes, w.lastReward));
                     }
 
+                    final String phase = getCurriculumPhase(gEp);
+
                     javax.swing.SwingUtilities.invokeLater(() -> {
-                        visualizer.updateGeneration(globalEp);
-                        visualizer.updatePopulationProgress(globalEp, maxEpisodes);
+                        visualizer.updateGeneration(gEp);
+                        visualizer.updatePopulationProgress(gEp, maxEpisodes);
                         visualizer.updateWorkerStats(statsList);
                         if (bestR > -1000000)
                             visualizer.updateHighestRewardText(bestR);
-                        visualizer.updateStatus(String.format("Workers: %d | Temp: %.3f | LR: %.6f | Mem: %,d | Batches: %,d",
-                                nw, temp, lr, mem, bat));
+                        visualizer.updateStatus(String.format("[%s] W:%d | WR:%.0f%% | T:%.3f | LR:%.6f | Mem:%,d | Bat:%,d",
+                                phase, nw, winRate * 100, temp, lr, mem, bat));
                     });
                 }
                 lastUITime = now;
@@ -292,62 +389,76 @@ public class Trainer extends Thread {
         for (WorkerThread w : workers)
             w.isRunning = false;
 
-        saveBrain(targetBrain, LAST_SAVE_FILE);
-        saveTrainerState(totalEpisodesPlayed.get(), currentBestReward, LAST_SAVE_FILE);
+        saveBrain(brain, LAST_SAVE_FILE);
+        saveFullTrainerState(LAST_SAVE_FILE);
         if (visualizer != null) {
             javax.swing.SwingUtilities.invokeLater(() -> visualizer.updateStatus("Training Complete!"));
         }
     }
 
     /**
-     * Curriculum training: gradually increase opponent count.
+     * Curriculum training phases:
+     * - 1v1 Gemini3: Learn fundamentals (episodes 0-10k)
+     * - 1v2 Gemini3: Learn multi-player dynamics (10k+ until graduation)
+     * - Self-Play: Surpass Gemini3 ceiling (after 80% WR graduation)
      */
     private String getCurriculumPhase(int episode) {
-        if (episode <= 5000)
+        if (selfPlayMode)
+            return "Self-Play";
+        if (episode <= 10000)
             return "1v1";
-        if (episode <= 15000)
-            return "1v3";
-        return "1v7";
+        return "1v2";
     }
 
+    /**
+     * Get active enemies for the current episode.
+     * Phase 1 (0-10k): 1v1 against Gemini3 (Player8) — learn fundamentals
+     * Phase 2 (10k+): 1v2 against two Gemini3 opponents — learn multi-player dynamics
+     * Self-Play: 1v1 against bestBrain (Player2) — surpass Gemini3 ceiling
+     */
     private TrainingPlayer[] getActiveEnemies(int episode) {
-        if (episode <= 5000) {
-            return new TrainingPlayer[] { TrainingPlayer.Player8 }; // Evo vs Gemini3
-        } else if (episode <= 15000) {
-            return new TrainingPlayer[] { TrainingPlayer.Player2, TrainingPlayer.Player8 }; // Evo vs Evo vs Gemini3
+        if (selfPlayMode) {
+            // Self-play: 1v1 against a copy of itself (Player2 will use bestBrain)
+            return new TrainingPlayer[] { TrainingPlayer.Player2 };
+        }
+        if (episode <= 10000) {
+            return new TrainingPlayer[] { TrainingPlayer.Player8 }; // 1v1 vs Gemini3/Claude
         } else {
-            return TRAINING_ENEMIES;
+            // 1v2: two strong heuristic opponents
+            return new TrainingPlayer[] { TrainingPlayer.Player6, TrainingPlayer.Player8 };
         }
     }
 
     /**
      * Double DQN training with Prioritized Experience Replay.
      * 
-     * Standard DQN: targetQ = reward + γ * max(targetNet.Q)
-     * Double DQN: targetQ = reward + γ * targetNet.Q[argmax(brain.Q)]
-     * 
-     * The brain selects the best action, but the target network evaluates it.
-     * This eliminates Q-value overestimation and produces more stable training.
+     * FIXED: Uses backwardWithState() to ensure activations match the training sample,
+     * eliminating the stale activations bug where forward() on nextState would
+     * overwrite lastActivations before backward() was called.
      */
     private void trainBatch() {
         List<ReplayBuffer.PrioritizedSample> batch = replayBuffer.samplePrioritized(batchSize);
-        // To reduce lock contention we perform forward computations outside the brain
-        // lock
-        // and only hold the lock when applying the backward update.
+        
         for (ReplayBuffer.PrioritizedSample sample : batch) {
             ReplayBuffer.Experience exp = sample.experience;
 
             double targetQ = exp.reward;
 
-            // Forward passes (may read slightly stale weights if another thread updates
-            // concurrently)
-            double[] currentQs = brain.forward(exp.state);
-            double[] brainNextQs = null;
-            double[] targetNextQs = null;
+            // Compute target Q-value using Double DQN
+            double[] currentQs;
+            synchronized (brain) {
+                currentQs = brain.forward(exp.state);
+            }
+
             if (!exp.done && exp.nextState != null) {
-                brainNextQs = brain.forward(exp.nextState);
+                double[] brainNextQs;
+                double[] targetNextQs;
+                synchronized (brain) {
+                    brainNextQs = brain.forward(exp.nextState);
+                }
                 targetNextQs = targetBrain.forward(exp.nextState);
 
+                // Brain selects action, target network evaluates it
                 int bestAction = 0;
                 double bestQ = brainNextQs[0];
                 for (int i = 1; i < brainNextQs.length; i++) {
@@ -356,12 +467,14 @@ public class Trainer extends Thread {
                         bestAction = i;
                     }
                 }
-                // Use gamma^nSteps because the stored reward already includes n-step discounted returns
                 double nStepGamma = Math.pow(gamma, nSteps);
                 targetQ += nStepGamma * targetNextQs[bestAction];
             }
 
-            // Compute TD-error and update priority (ReplayBuffer methods are synchronized)
+            // Clamp target Q to reasonable range to prevent explosion
+            targetQ = Math.max(-2.0, Math.min(2.0, targetQ));
+
+            // Compute TD-error and update priority
             double tdError = Math.abs(targetQ - currentQs[exp.actionIndex]);
             replayBuffer.updatePriority(sample.bufferIndex, tdError);
 
@@ -370,14 +483,9 @@ public class Trainer extends Thread {
 
             double adjustedLR = currentLR * sample.isWeight;
 
-            // Apply backward update while holding the brain lock to keep weight updates
-            // atomic
+            // FIXED: Use backwardWithState() to guarantee correct activations
             synchronized (brain) {
-                // It's safe to call forward() here again if needed to ensure lastActivations
-                // match,
-                // but to avoid redundant computation we rely on previously computed
-                // activations.
-                brain.backward(targetOutputs, adjustedLR);
+                brain.backwardWithState(exp.state, targetOutputs, adjustedLR);
             }
         }
     }
@@ -411,12 +519,11 @@ public class Trainer extends Thread {
                 nStepReturn += discount * remaining.reward;
                 discount *= gamma;
             }
-            // The "next state" for this n-step entry is the state n steps ahead
             replayBuffer.add(oldest.state, oldest.action, nStepReturn, finalNextState, done);
         }
     }
 
-    private double playEpisode(FastTrainingBoard baseBoard, boolean visualize, int episode, NeuralNet currentBrain) {
+    private double playEpisode(FastTrainingBoard baseBoard, boolean visualize, int episode, NeuralNet currentBrain, NeuralNet localBestBrain) {
         FastTrainingBoard board = new FastTrainingBoard(baseBoard);
         TrainingPlayer evoPlayer = TrainingPlayer.Player1;
 
@@ -436,11 +543,10 @@ public class Trainer extends Thread {
 
         int moves = 0;
         double totalEvoReward = 0;
-        double totalFarmedPoints = 0;
 
         // N-step transition buffer
         java.util.Deque<NStepEntry> nStepBuffer = new java.util.ArrayDeque<>();
-        double[] latestEvoState = null; // Track the most recent Evo state for next-state reference
+        double[] latestEvoState = null;
 
         while (true) {
             if (moves > 2000) { // Timeout
@@ -454,13 +560,12 @@ public class Trainer extends Thread {
                 board.isPlayerInGame[currentPlayer.ordinal()] = false;
 
                 if (currentPlayer == evoPlayer) {
-                    // Add terminal penalty to the last entry in n-step buffer
                     if (!nStepBuffer.isEmpty()) {
-                        nStepBuffer.peekLast().reward += -5000;
+                        nStepBuffer.peekLast().reward += -1.0;  // Terminal loss penalty (normalized)
                     }
                     flushNStepBuffer(nStepBuffer, null, true);
-                    recordGameOutcome(false); // Evo died -> Evo LOSS
-                    return totalEvoReward - 5000;
+                    recordGameOutcome(false);
+                    return totalEvoReward - 1.0;
                 } else {
                     boolean enemiesAlive = false;
                     for (TrainingPlayer enemy : enemies) {
@@ -469,11 +574,11 @@ public class Trainer extends Thread {
                     }
                     if (!enemiesAlive) {
                         if (!nStepBuffer.isEmpty()) {
-                            nStepBuffer.peekLast().reward += 5000;
+                            nStepBuffer.peekLast().reward += 1.0;  // Terminal win bonus (normalized)
                         }
                         flushNStepBuffer(nStepBuffer, null, true);
-                        recordGameOutcome(true); // Enemies died -> Evo WIN
-                        return totalEvoReward + 5000;
+                        recordGameOutcome(true);
+                        return totalEvoReward + 1.0;
                     }
                 }
                 currentPlayer = board.getNextPlayer(currentPlayer);
@@ -504,7 +609,6 @@ public class Trainer extends Thread {
                             && board.owners[i] != TrainingPlayer.Dead) {
                         if (board.atoms[i] >= board.maxAtomsArr[i] - 1) {
                             enemyCriticalBefore++;
-                            // Check if this critical enemy is adjacent to our cells
                             for (int adj : board.explosionTargetsArr[i]) {
                                 if (board.owners[adj] == evoPlayer) {
                                     evoUnderThreat = true;
@@ -519,8 +623,6 @@ public class Trainer extends Thread {
                 double[] qValues = currentBrain.forward(currentState);
 
                 // === BOLTZMANN SOFTMAX EXPLORATION ===
-                // Pick moves proportional to exp(Q/temperature), so the AI explores
-                // near-optimal moves much more than terrible ones.
                 double currentTemp = temperature;
                 
                 // Find max Q among valid moves for numerical stability
@@ -570,70 +672,93 @@ public class Trainer extends Thread {
                 }
 
             } else {
-                if (currentPlayer.botType == DataSystem.Data.BotType.GEMINI3) {
+                // Enemy move logic depends on current training phase
+                if (selfPlayMode) {
+                    // === SELF-PLAY MODE ===
+                    // Enemies use bestBrain (a frozen snapshot of the AI's best version).
+                    // 5% epsilon for enemies to ensure game diversity.
+                    if (Math.random() < 0.05) {
+                        chosenMove = validMoves[(int) (Math.random() * validMoves.length)];
+                    } else if (localBestBrain != null) {
+                        double[] enemyState = constructInputVector(board, currentPlayer);
+                        double[] qVals = localBestBrain.forward(enemyState);
+                        double bestQ = -Double.MAX_VALUE;
+                        for (int m : validMoves) {
+                            MainSystem.Object.Cell c = board.indexToCell[m];
+                            int rx = Math.max(0, Math.min(16, c.rx));
+                            int ry = Math.max(0, Math.min(16, c.ry));
+                            int idx = ry * 17 + rx;
+                            if (qVals[idx] > bestQ) {
+                                bestQ = qVals[idx];
+                                chosenMove = m;
+                            }
+                        }
+                        if (chosenMove == -1)
+                            chosenMove = validMoves[0];
+                    } else {
+                        chosenMove = validMoves[(int) (Math.random() * validMoves.length)];
+                    }
+                } else if (currentPlayer.botType == DataSystem.Data.BotType.GEMINI3
+                        || currentPlayer.botType == DataSystem.Data.BotType.CLAUDE) {
+                    // === GEMINI3 MODE ===
                     chosenMove = BotLogicGemini3Training.calculateBestMoveFastMode(currentPlayer, board, 10);
                     if (chosenMove == -1)
                         chosenMove = validMoves[(int) (Math.random() * validMoves.length)];
                 } else {
-                    if (bestBrain != null) {
-                        if (Math.random() < 0.05) { // 5% Epsilon for enemies to ensure varied games
-                            chosenMove = validMoves[(int) (Math.random() * validMoves.length)];
-                        } else {
-                            double[] enemyState = constructInputVector(board, currentPlayer);
-                            double[] qVals = bestBrain.forward(enemyState);
-                            double bestQ = -Double.MAX_VALUE;
-                            for (int m : validMoves) {
-                                MainSystem.Object.Cell c = board.indexToCell[m];
-                                int rx = Math.max(0, Math.min(16, c.rx));
-                                int ry = Math.max(0, Math.min(16, c.ry));
-                                int idx = ry * 17 + rx;
-                                if (qVals[idx] > bestQ) {
-                                    bestQ = qVals[idx];
-                                    chosenMove = m;
-                                }
-                            }
-                            if (chosenMove == -1)
-                                chosenMove = validMoves[0];
-                        }
-                    } else {
+                    // For any EVO-type enemies during Gemini3 phase, use Gemini3 logic
+                    // This prevents the degenerate loop of training against broken copies of itself
+                    chosenMove = BotLogicGemini3Training.calculateBestMoveFastMode(currentPlayer, board, 8);
+                    if (chosenMove == -1)
                         chosenMove = validMoves[(int) (Math.random() * validMoves.length)];
-                    }
                 }
             }
 
             double delta = board.applyMoveIdx(chosenMove, currentPlayer);
 
+            if (visualize && visualizer != null) {
+                final FastTrainingBoard boardCopy = new FastTrainingBoard(board);
+                javax.swing.SwingUtilities.invokeLater(() -> 
+                    visualizer.update(currentBrain, -1, false, boardCopy)
+                );
+                try {
+                    Thread.sleep(150); // Slow down the visualized thread so the user can watch it
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
             if (delta >= 1_000_000_000) { // Current player won
                 if (currentPlayer == evoPlayer) {
                     if (!nStepBuffer.isEmpty()) {
-                        nStepBuffer.peekLast().reward += 5000;
+                        nStepBuffer.peekLast().reward += 1.0;  // Win (normalized)
                     }
                     flushNStepBuffer(nStepBuffer, null, true);
-                    recordGameOutcome(true); // Evo wins -> Evo WIN
-                    return totalEvoReward + 5000;
+                    recordGameOutcome(true);
+                    return totalEvoReward + 1.0;
                 } else {
                     if (!nStepBuffer.isEmpty()) {
-                        nStepBuffer.peekLast().reward += -5000;
+                        nStepBuffer.peekLast().reward += -1.0;  // Loss (normalized)
                     }
                     flushNStepBuffer(nStepBuffer, null, true);
-                    recordGameOutcome(false); // Enemy wins -> Evo LOSS
-                    return totalEvoReward - 5000;
+                    recordGameOutcome(false);
+                    return totalEvoReward - 1.0;
                 }
             } else if (delta <= -1_000_000_000) { // Current player suicided
                 if (currentPlayer == evoPlayer) {
                     if (!nStepBuffer.isEmpty()) {
-                        nStepBuffer.peekLast().reward += -5000;
+                        nStepBuffer.peekLast().reward += -1.0;  // Suicide loss (normalized)
                     }
                     flushNStepBuffer(nStepBuffer, null, true);
-                    recordGameOutcome(false); // Evo suicided -> Evo LOSS
-                    return totalEvoReward - 5000;
+                    recordGameOutcome(false);
+                    return totalEvoReward - 1.0;
                 }
             }
 
             if (currentPlayer == evoPlayer) {
-                double reward = (delta - 1) * 0.5; // Scaled down intermediate + speed penalty
+                // === NORMALIZED REWARD SHAPING ===
+                // All rewards in [-1, +1] range. Only strategic signals, no raw delta.
+                double reward = -0.001;  // Small per-move cost to encourage faster wins
 
-                // === STRATEGIC REWARD SHAPING (all scaled 0.5x) ===
                 int evoCellsAfter = board.cellCounts[evoPlayer.ordinal()];
                 int enemyCriticalAfter = 0;
                 int evoCriticalAfter = 0;
@@ -652,44 +777,35 @@ public class Trainer extends Thread {
 
                 // Territory expansion/loss
                 int territoryDelta = evoCellsAfter - evoCellsBefore;
-                double farmableReward = 0;
-
                 if (territoryDelta > 0)
-                    farmableReward += territoryDelta * 20; // Territory expansion (scaled)
+                    reward += territoryDelta * 0.01;   // Small reward for territory gain
                 else if (territoryDelta < 0)
-                    reward += territoryDelta * 30; // Punish territory loss (Always apply!)
+                    reward += territoryDelta * 0.02;   // Stronger punishment for territory loss
 
-                // Critical mass buildup (building pressure is good)
+                // Critical mass buildup
                 int criticalDelta = evoCriticalAfter - evoCriticalBefore;
                 if (criticalDelta > 0)
-                    farmableReward += criticalDelta * 12;
+                    reward += criticalDelta * 0.005;   // Building pressure is good
 
-                // Defensive save: we were under threat and placed to defuse
+                // Defensive play: placed on critical cell while under threat
                 if (evoUnderThreat && board.atoms[chosenMove] >= board.maxAtomsArr[chosenMove] - 1) {
-                    farmableReward += 80; // Defensive play (scaled)
+                    reward += 0.03;                    // Defensive awareness
                 }
 
-                // Apply diminishing returns to farmable points
-                // Cap the maximum farmable points per episode to ~2500 (scaled from 5000).
-                double multiplier = 1.0 - (totalFarmedPoints / 2500.0);
-                if (multiplier < 0)
-                    multiplier = 0;
-
-                double gainedPoints = farmableReward * multiplier;
-                reward += gainedPoints;
-                totalFarmedPoints += gainedPoints;
-
-                // Punish ignoring growing enemy threats (Always apply!)
+                // Punish ignoring growing enemy threats
                 int enemyCriticalGrowth = enemyCriticalAfter - enemyCriticalBefore;
                 if (enemyCriticalGrowth > 0)
-                    reward -= enemyCriticalGrowth * 10;
+                    reward -= enemyCriticalGrowth * 0.01;
+
+                // Clamp intermediate reward to prevent any accumulation issues
+                reward = Math.max(-0.2, Math.min(0.2, reward));
 
                 totalEvoReward += reward;
 
                 // Add to n-step buffer
                 nStepBuffer.addLast(new NStepEntry(currentState, chosenActionIndex, reward));
 
-                // When n-step buffer is full, flush the oldest entry with computed n-step return
+                // When n-step buffer is full, flush the oldest entry
                 if (nStepBuffer.size() >= nSteps) {
                     NStepEntry oldest = nStepBuffer.pollFirst();
                     double nStepReturn = oldest.reward;
@@ -698,7 +814,6 @@ public class Trainer extends Thread {
                         nStepReturn += discount * entry.reward;
                         discount *= gamma;
                     }
-                    // Next state is the current state (n steps after the oldest entry)
                     double[] nextStateForReplay = constructInputVector(board, evoPlayer);
                     replayBuffer.add(oldest.state, oldest.action, nStepReturn, nextStateForReplay, false);
                 }
@@ -832,25 +947,156 @@ public class Trainer extends Thread {
     public static class TrainerState {
         public int episodes = 0;
         public double bestReward = -Double.MAX_VALUE;
+        public double epsilon = 1.0;
+        public double temperature = 2.0;
+        public double currentLR = 0.0005;
+        public boolean selfPlayMode = false;
+        public double bestWinRate = 0.0;
+        public double currentWinRateEma = 0.5;
+        public String winHistoryStr = "";          // Compact "WWLWLLL..." encoding
+        public String winRateEmaHistoryStr = "";   // Comma-separated doubles
     }
 
-    public static void saveTrainerState(int episodes, double bestReward, String filename) {
+    /**
+     * Save the full training state to a human-readable key=value text file.
+     * Forward-compatible: unknown keys are ignored on load, missing keys use defaults.
+     */
+    public void saveFullTrainerState(String filename) {
         try (java.io.PrintWriter out = new java.io.PrintWriter(filename + ".meta")) {
-            out.println(episodes);
-            out.println(bestReward);
+            out.println("episodes=" + totalEpisodesPlayed.get());
+            out.println("bestReward=" + currentBestReward);
+            out.println("epsilon=" + epsilon);
+            out.println("temperature=" + temperature);
+            out.println("currentLR=" + currentLR);
+            out.println("selfPlayMode=" + selfPlayMode);
+            out.println("bestWinRate=" + bestWinRate);
+            out.println("currentWinRateEma=" + currentWinRateEma);
+
+            // Encode win history as compact W/L string
+            StringBuilder wh = new StringBuilder();
+            synchronized (winHistory) {
+                for (Boolean w : winHistory) {
+                    wh.append(w ? 'W' : 'L');
+                }
+            }
+            out.println("winHistory=" + wh.toString());
+
+            // Encode win rate EMA history as comma-separated doubles
+            StringBuilder ema = new StringBuilder();
+            synchronized (winHistory) {
+                for (int i = 0; i < winRateEmaHistory.size(); i++) {
+                    if (i > 0) ema.append(',');
+                    ema.append(String.format("%.6f", winRateEmaHistory.get(i)));
+                }
+            }
+            out.println("winRateEmaHistory=" + ema.toString());
         } catch (Exception e) {
+            e.printStackTrace();
         }
     }
 
+    /**
+     * Restore the full training state from the meta file.
+     * Supports both the old 2-line format (episodes + bestReward) and the new key=value format.
+     */
     public static TrainerState loadTrainerState(String filename) {
         TrainerState state = new TrainerState();
-        try (java.util.Scanner in = new java.util.Scanner(new File(filename + ".meta"))) {
-            if (in.hasNextInt())
-                state.episodes = in.nextInt();
-            if (in.hasNextDouble())
-                state.bestReward = in.nextDouble();
+        File file = new File(filename + ".meta");
+        if (!file.exists()) return state;
+
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(file))) {
+            String firstLine = reader.readLine();
+            if (firstLine == null) return state;
+
+            // Detect format: old format starts with a plain number, new format starts with "key="
+            if (firstLine.contains("=")) {
+                // New key=value format
+                parseKeyValue(state, firstLine);
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    parseKeyValue(state, line);
+                }
+            } else {
+                // Legacy 2-line format: episodes on line 1, bestReward on line 2
+                try { state.episodes = Integer.parseInt(firstLine.trim()); } catch (Exception e) {}
+                String secondLine = reader.readLine();
+                if (secondLine != null) {
+                    try { state.bestReward = Double.parseDouble(secondLine.trim()); } catch (Exception e) {}
+                }
+            }
         } catch (Exception e) {
+            e.printStackTrace();
         }
         return state;
+    }
+
+    private static void parseKeyValue(TrainerState state, String line) {
+        int eq = line.indexOf('=');
+        if (eq < 0) return;
+        String key = line.substring(0, eq).trim();
+        String val = line.substring(eq + 1).trim();
+        try {
+            switch (key) {
+                case "episodes":          state.episodes = Integer.parseInt(val); break;
+                case "bestReward":        state.bestReward = Double.parseDouble(val); break;
+                case "epsilon":           state.epsilon = Double.parseDouble(val); break;
+                case "temperature":       state.temperature = Double.parseDouble(val); break;
+                case "currentLR":         state.currentLR = Double.parseDouble(val); break;
+                case "selfPlayMode":      state.selfPlayMode = Boolean.parseBoolean(val); break;
+                case "bestWinRate":        state.bestWinRate = Double.parseDouble(val); break;
+                case "currentWinRateEma": state.currentWinRateEma = Double.parseDouble(val); break;
+                case "winHistory":        state.winHistoryStr = val; break;
+                case "winRateEmaHistory": state.winRateEmaHistoryStr = val; break;
+            }
+        } catch (Exception e) {
+            // Silently skip malformed values
+        }
+    }
+
+    /**
+     * Apply a loaded TrainerState to restore all volatile fields.
+     */
+    private void restoreFromState(TrainerState state) {
+        totalEpisodesPlayed.set(state.episodes);
+        currentBestReward = state.bestReward;
+        epsilon = state.epsilon;
+        temperature = state.temperature;
+        currentLR = state.currentLR;
+        selfPlayMode = state.selfPlayMode;
+        bestWinRate = state.bestWinRate;
+        currentWinRateEma = state.currentWinRateEma;
+
+        // Restore win history from compact string
+        if (state.winHistoryStr != null && !state.winHistoryStr.isEmpty()) {
+            synchronized (winHistory) {
+                winHistory.clear();
+                for (char c : state.winHistoryStr.toCharArray()) {
+                    winHistory.add(c == 'W');
+                }
+            }
+        }
+
+        // Restore win rate EMA history
+        if (state.winRateEmaHistoryStr != null && !state.winRateEmaHistoryStr.isEmpty()) {
+            synchronized (winHistory) {
+                winRateEmaHistory.clear();
+                for (String s : state.winRateEmaHistoryStr.split(",")) {
+                    try {
+                        winRateEmaHistory.add(Double.parseDouble(s.trim()));
+                    } catch (Exception e) {}
+                }
+            }
+        }
+    }
+
+    /**
+     * Legacy save method kept for the best brain save (minimal data).
+     */
+    public static void saveTrainerState(int episodes, double bestReward, String filename) {
+        try (java.io.PrintWriter out = new java.io.PrintWriter(filename + ".meta")) {
+            out.println("episodes=" + episodes);
+            out.println("bestReward=" + bestReward);
+        } catch (Exception e) {
+        }
     }
 }

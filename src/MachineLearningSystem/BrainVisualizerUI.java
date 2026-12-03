@@ -140,11 +140,11 @@ public class BrainVisualizerUI extends JFrame {
         JScrollPane visionScroll = wrapInScroll(visionPanel);
         JScrollPane actScroll = wrapInScroll(activityPanel);
 
-        tabbedPane.addTab("  \u25C9 Dashboard  ", dashScroll);
+        tabbedPane.addTab("Dashboard", dashScroll);
         
         if (trainer == null || trainer.main == null || !trainer.main.TrainingOnlyMode) {
-            tabbedPane.addTab("  \u25A6 Strategic Vision  ", visionScroll);
-            tabbedPane.addTab("  \u26A1 Neural Activity  ", actScroll);
+            tabbedPane.addTab("Strategic Vision", visionScroll);
+            tabbedPane.addTab("Neural Activity", actScroll);
         }
 
         add(tabbedPane, BorderLayout.CENTER);
@@ -471,14 +471,14 @@ public class BrainVisualizerUI extends JFrame {
             boolean trainingOnly = trainer != null && trainer.main != null && trainer.main.TrainingOnlyMode;
 
             if (!trainingOnly) {
-                // === Row: Live Board + Top 5 Moves + Worker Stats ===
-                int thirdW = (cardW - pad * 2) / 3;
+                // === Row: Live Board + Top 5 Moves + Worker Stats + Active Players ===
+                int quarterW = (cardW - pad * 3) / 4;
 
                 // Live Board Card
-                drawCardBackground(g2, pad, y, thirdW, 300);
-                drawSectionTitle(g2, "\u25A0 Live Game Board", pad + 12, y + 22, ACCENT_CYAN);
+                drawCardBackground(g2, pad, y, quarterW, 300);
+                drawSectionTitle(g2, "Live Game Board", pad + 12, y + 22, ACCENT_CYAN);
                 if (boardForDraw != null) {
-                    drawMiniBoard(g2, pad + 12, y + 36, thirdW - 24, 250);
+                    drawMiniBoard(g2, pad + 12, y + 36, quarterW - 24, 250);
                 } else {
                     g2.setFont(FONT_LABEL);
                     g2.setColor(TEXT_DIM);
@@ -486,16 +486,22 @@ public class BrainVisualizerUI extends JFrame {
                 }
 
                 // Top Moves Card
-                int movesX = pad + thirdW + pad;
-                drawCardBackground(g2, movesX, y, thirdW, 300);
-                drawSectionTitle(g2, "\u2605 Top Considered Moves", movesX + 12, y + 22, ACCENT_GREEN);
-                drawTopMoves(g2, movesX + 12, y + 40, thirdW - 24, 250);
+                int movesX = pad + quarterW + pad;
+                drawCardBackground(g2, movesX, y, quarterW, 300);
+                drawSectionTitle(g2, "Top Considered Moves", movesX + 12, y + 22, ACCENT_GREEN);
+                drawTopMoves(g2, movesX + 12, y + 40, quarterW - 24, 250);
 
                 // Thread Stats Card
-                int statsX = movesX + thirdW + pad;
-                drawCardBackground(g2, statsX, y, thirdW, 300);
-                drawSectionTitle(g2, "\u2699 Active Worker Threads", statsX + 12, y + 22, ACCENT_ORANGE);
-                drawWorkerStats(g2, statsX + 12, y + 40, thirdW - 24, 250);
+                int statsX = movesX + quarterW + pad;
+                drawCardBackground(g2, statsX, y, quarterW, 300);
+                drawSectionTitle(g2, "Active Worker Threads", statsX + 12, y + 22, ACCENT_ORANGE);
+                drawWorkerStats(g2, statsX + 12, y + 40, quarterW - 24, 250);
+
+                // Active Players Card
+                int playersX = statsX + quarterW + pad;
+                drawCardBackground(g2, playersX, y, quarterW, 300);
+                drawSectionTitle(g2, "Active Players", playersX + 12, y + 22, ACCENT_PINK);
+                drawActivePlayers(g2, playersX + 12, y + 40, quarterW - 24, 250, boardForDraw);
 
                 y += 300 + pad;
 
@@ -689,6 +695,63 @@ public class BrainVisualizerUI extends JFrame {
                 
                 g2.setColor(stat.lastReward >= 0 ? ACCENT_GREEN : ACCENT_RED);
                 g2.drawString(String.format("%,.0f", stat.lastReward), col3, rowY);
+            }
+        }
+
+        private void drawActivePlayers(Graphics2D g2, int x, int y, int w, int h, FastTrainingBoard board) {
+            if (board == null) {
+                g2.setFont(FONT_LABEL);
+                g2.setColor(TEXT_DIM);
+                g2.drawString("Waiting for data...", x + 20, y + h / 2);
+                return;
+            }
+
+            int rowH = 26;
+            
+            int col1 = x + 5;
+            int col2 = x + w / 2;
+            int col3 = x + w * 3 / 4;
+
+            g2.setFont(FONT_LABEL);
+            g2.setColor(TEXT_SECONDARY);
+            g2.drawString("PLAYER", col1, y + 15);
+            g2.drawString("TYPE", col2, y + 15);
+            g2.drawString("CELLS", col3, y + 15);
+            
+            g2.setColor(BORDER_SUBTLE);
+            g2.drawLine(x, y + 20, x + w, y + 20);
+
+            g2.setFont(FONT_MONO_SM);
+            
+            int drawIndex = 0;
+            for (DataSystem.Data.TrainingPlayer p : DataSystem.Data.TrainingPlayer.values()) {
+                if (p == DataSystem.Data.TrainingPlayer.Dead) continue;
+                if (!board.isPlayerInGame[p.ordinal()]) continue;
+                
+                int rowY = y + 42 + (drawIndex * rowH);
+                
+                if (drawIndex % 2 == 0) {
+                    g2.setColor(new Color(255, 255, 255, 5));
+                    g2.fillRect(x, rowY - 18, w, rowH);
+                }
+                
+                g2.setColor(TEXT_PRIMARY);
+                g2.drawString(p.name(), col1, rowY);
+                
+                String displayType = p.botType.name();
+                if (trainer != null && !trainer.selfPlayMode && p != DataSystem.Data.TrainingPlayer.Player1 && p.botType == DataSystem.Data.BotType.EVO) {
+                    displayType = "GEM3 (Frcd)";
+                    g2.setColor(ACCENT_RED);
+                } else {
+                    g2.setColor(ACCENT_ORANGE);
+                }
+                
+                g2.drawString(displayType, col2, rowY);
+                
+                g2.setColor(ACCENT_CYAN);
+                g2.drawString(String.format("%,d", board.cellCounts[p.ordinal()]), col3, rowY);
+                
+                drawIndex++;
             }
         }
 
@@ -1209,7 +1272,8 @@ public class BrainVisualizerUI extends JFrame {
             return new String[]{
                 "\u25A6 Conv Output (Spatial Features)",
                 "\u25C9 FC Hidden 1 (Strategy)",
-                "\u25C9 FC Hidden 2 (Reasoning)",
+                "\u25C9 FC Hidden 2 (Tactics)",
+                "\u25C9 FC Hidden 3 (Reasoning)",
                 "\u2605 Output (Q-Values / Decisions)"
             };
         }

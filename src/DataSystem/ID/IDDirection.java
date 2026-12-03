@@ -15,6 +15,8 @@ public enum IDDirection{
     DL(),
     DR();
 
+    public static final IDDirection[] VALUES = values();
+
     public int index;
     
 // Constructor ===============================================================================================

@@ -44,12 +44,17 @@ public class NeuralNet implements Serializable {
         public double[] biases;        // [outCh]
         public transient double[][][] lastInput;   // [17][17][inCh]
         public transient double[][][] lastOutput;  // [17][17][outCh]
+        public transient double[] flatOutput;      // [17*17*outCh]
         
         public ConvLayer(int inputChannels, int outputChannels) {
             this.inputChannels = inputChannels;
             this.outputChannels = outputChannels;
             this.weights = new double[outputChannels][3][3][inputChannels];
             this.biases = new double[outputChannels];
+            
+            this.lastInput = new double[17][17][inputChannels];
+            this.lastOutput = new double[17][17][outputChannels];
+            this.flatOutput = new double[17 * 17 * outputChannels];
             
             Random r = new Random();
             double stdDev = Math.sqrt(2.0 / (3 * 3 * inputChannels));
@@ -69,7 +74,11 @@ public class NeuralNet implements Serializable {
          * Forward pass: unflatten input → convolve with LeakyReLU → flatten output.
          */
         public double[] forward(double[] flatInput) {
-            lastInput = new double[17][17][inputChannels];
+            if (lastInput == null) {
+                this.lastInput = new double[17][17][inputChannels];
+                this.lastOutput = new double[17][17][outputChannels];
+                this.flatOutput = new double[17 * 17 * outputChannels];
+            }
             int idx = 0;
             for (int y = 0; y < 17; y++) {
                 for (int x = 0; x < 17; x++) {
@@ -79,8 +88,6 @@ public class NeuralNet implements Serializable {
                 }
             }
             
-            lastOutput = new double[17][17][outputChannels];
-            double[] flatOutput = new double[17 * 17 * outputChannels];
             int outIdx = 0;
             
             for (int y = 0; y < 17; y++) {
@@ -207,6 +214,11 @@ public class NeuralNet implements Serializable {
         weights = new double[layerSizes.length - 1][][];
         biases = new double[layerSizes.length - 1][];
 
+        this.lastActivations = new double[layerSizes.length][];
+        for (int i = 0; i < layerSizes.length; i++) {
+            this.lastActivations[i] = new double[layerSizes[i]];
+        }
+
         for (int i = 0; i < layerSizes.length - 1; i++) {
             int currentLayerSize = layerSizes[i];
             int nextLayerSize = layerSizes[i + 1];
@@ -246,13 +258,16 @@ public class NeuralNet implements Serializable {
 
         if (lastActivations == null) {
             lastActivations = new double[layerSizes.length][];
+            for (int i = 0; i < layerSizes.length; i++) {
+                lastActivations[i] = new double[layerSizes[i]];
+            }
         }
 
-        double[] currentActivation = input;
-        lastActivations[0] = input.clone();
+        System.arraycopy(input, 0, lastActivations[0], 0, input.length);
+        double[] currentActivation = lastActivations[0];
 
         for (int i = 0; i < weights.length; i++) {
-            double[] nextActivation = new double[layerSizes[i + 1]];
+            double[] nextActivation = lastActivations[i + 1];
             for (int n = 0; n < layerSizes[i + 1]; n++) {
                 double sum = biases[i][n];
                 for (int w = 0; w < layerSizes[i]; w++) {
@@ -266,7 +281,6 @@ public class NeuralNet implements Serializable {
                 }
             }
             currentActivation = nextActivation;
-            lastActivations[i + 1] = currentActivation.clone();
         }
 
         return currentActivation;
@@ -289,11 +303,34 @@ public class NeuralNet implements Serializable {
         return copy;
     }
 
+    /**
+     * Backward pass using Huber loss.
+     * Uses lastActivations from the most recent forward() call.
+     */
     public void backward(double[] targetOutputs, double learningRate) {
         if (lastActivations == null) {
             throw new IllegalStateException("Must call forward() before backward()");
         }
-        
+        backwardInternal(targetOutputs, learningRate);
+    }
+
+    /**
+     * SAFE backward pass: runs a fresh forward(state) to set correct lastActivations,
+     * then computes gradients. This eliminates the stale activations bug where
+     * trainBatch() would call forward() on multiple states but backward() would
+     * use whichever state was forwarded last.
+     */
+    public void backwardWithState(double[] state, double[] targetOutputs, double learningRate) {
+        forward(state);  // Guarantee lastActivations match this state
+        backwardInternal(targetOutputs, learningRate);
+    }
+
+    /**
+     * Internal backward pass with Huber loss (delta=1.0).
+     * Below delta: MSE gradient (precise for small errors).
+     * Above delta: MAE gradient (robust to large reward outliers).
+     */
+    private void backwardInternal(double[] targetOutputs, double learningRate) {
         int numLayers = layerSizes.length;
         double[][] deltas = new double[numLayers - 1][];
         
@@ -301,11 +338,22 @@ public class NeuralNet implements Serializable {
         deltas[outputLayerIdx] = new double[layerSizes[numLayers - 1]];
         double[] outputActivations = lastActivations[numLayers - 1];
         
+        // Huber loss gradient at output layer
+        final double HUBER_DELTA = 1.0;
         for (int i = 0; i < outputActivations.length; i++) {
-            double delta = outputActivations[i] - targetOutputs[i];
-            if (delta > 1.0) delta = 1.0;
-            if (delta < -1.0) delta = -1.0;
-            deltas[outputLayerIdx][i] = delta;
+            double error = outputActivations[i] - targetOutputs[i];
+            double absError = Math.abs(error);
+            double grad;
+            if (absError <= HUBER_DELTA) {
+                grad = error;  // MSE gradient: (pred - target)
+            } else {
+                // MAE gradient: sign(error) * delta
+                grad = (error > 0 ? HUBER_DELTA : -HUBER_DELTA);
+            }
+            // Gradient clipping
+            if (grad > 1.0) grad = 1.0;
+            if (grad < -1.0) grad = -1.0;
+            deltas[outputLayerIdx][i] = grad;
         }
         
         for (int i = outputLayerIdx - 1; i >= 0; i--) {
@@ -382,6 +430,31 @@ public class NeuralNet implements Serializable {
             copyConvWeights(this.conv2, other.conv2);
         }
     }
+
+    /**
+     * Polyak (soft) update: this = (1 - tau) * this + tau * other.
+     * Much smoother than hard-copying every N batches.
+     * Typical tau = 0.005 (slow blend towards the online network).
+     */
+    public void softUpdateFrom(NeuralNet other, double tau) {
+        synchronized (other) {
+            if (other.layerSizes.length != this.layerSizes.length) return;
+            
+            for (int i = 0; i < weights.length; i++) {
+                for (int j = 0; j < weights[i].length; j++) {
+                    for (int w = 0; w < weights[i][j].length; w++) {
+                        weights[i][j][w] = (1.0 - tau) * weights[i][j][w] + tau * other.weights[i][j][w];
+                    }
+                }
+                for (int j = 0; j < biases[i].length; j++) {
+                    biases[i][j] = (1.0 - tau) * biases[i][j] + tau * other.biases[i][j];
+                }
+            }
+            
+            softUpdateConv(this.conv1, other.conv1, tau);
+            softUpdateConv(this.conv2, other.conv2, tau);
+        }
+    }
     
     private void copyConvWeights(ConvLayer target, ConvLayer source) {
         if (target == null || source == null) return;
@@ -390,6 +463,20 @@ public class NeuralNet implements Serializable {
             for (int ky = 0; ky < 3; ky++) {
                 for (int kx = 0; kx < 3; kx++) {
                     System.arraycopy(source.weights[f][ky][kx], 0, target.weights[f][ky][kx], 0, target.inputChannels);
+                }
+            }
+        }
+    }
+
+    private void softUpdateConv(ConvLayer target, ConvLayer source, double tau) {
+        if (target == null || source == null) return;
+        for (int f = 0; f < target.outputChannels; f++) {
+            target.biases[f] = (1.0 - tau) * target.biases[f] + tau * source.biases[f];
+            for (int ky = 0; ky < 3; ky++) {
+                for (int kx = 0; kx < 3; kx++) {
+                    for (int c = 0; c < target.inputChannels; c++) {
+                        target.weights[f][ky][kx][c] = (1.0 - tau) * target.weights[f][ky][kx][c] + tau * source.weights[f][ky][kx][c];
+                    }
                 }
             }
         }
